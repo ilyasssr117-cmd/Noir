@@ -21,9 +21,9 @@ class VideoCard extends StatelessWidget {
       ),
       child: Container(
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.06),
+          color: Colors.white.withValues(alpha: 0.06),
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.white.withOpacity(0.08)),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -53,7 +53,7 @@ class VideoCard extends StatelessWidget {
                   if (store.blurThumbs)
                     BackdropFilter(
                       filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                      child: Container(color: Colors.black.withOpacity(0.15)),
+                      child: Container(color: Colors.black.withValues(alpha: 0.15)),
                     ),
                   if (video.duration.isNotEmpty)
                     Positioned(
@@ -61,7 +61,7 @@ class VideoCard extends StatelessWidget {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                         decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.72),
+                          color: Colors.black.withValues(alpha: 0.72),
                           borderRadius: BorderRadius.circular(7),
                         ),
                         child: Text(video.duration,

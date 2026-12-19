@@ -56,7 +56,7 @@ class _SearchScreenState extends State<SearchScreen> {
               style: const TextStyle(color: Colors.white, fontSize: 16),
               placeholder: 'Search videos',
               placeholderStyle: const TextStyle(color: Colors.white38, fontSize: 16),
-              backgroundColor: Colors.white.withOpacity(0.10),
+              backgroundColor: Colors.white.withValues(alpha: 0.10),
               onSubmitted: _search,
               onChanged: (v) {
                 _debounce?.cancel();

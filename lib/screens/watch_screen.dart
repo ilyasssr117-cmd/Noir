@@ -147,7 +147,7 @@ class _WatchScreenState extends State<WatchScreen> {
                                           _player!.value.isPlaying
                                               ? CupertinoIcons.pause_circle_fill
                                               : CupertinoIcons.play_circle_fill,
-                                          color: Colors.white.withOpacity(_player!.value.isPlaying ? 0.0 : 0.9),
+                                          color: Colors.white.withValues(alpha: _player!.value.isPlaying ? 0.0 : 0.9),
                                           size: 64,
                                         ),
                                       ),

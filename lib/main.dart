@@ -67,9 +67,9 @@ class _ShellState extends State<Shell> {
                 child: Container(
                   height: 68,
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.10),
+                    color: Colors.white.withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(30),
-                    border: Border.all(color: Colors.white.withOpacity(0.14)),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,

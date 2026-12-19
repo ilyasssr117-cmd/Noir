@@ -71,7 +71,7 @@ class StreamExtractor {
         if (dec.startsWith('http') && (dec.contains('.mp4') || dec.contains('.m3u8'))) add(dec);
       } catch (_) {}
     }
-    for (final m in RegExp(r"(https?%3A%2F%2F[^\s\"'<>]+)").allMatches(html)) {
+    for (final m in RegExp(r'(https%3A%2F%2F[^\s]+)').allMatches(html)) {
       try {
         add(Uri.decodeFull(m.group(1)!));
       } catch (_) {}
@@ -110,7 +110,7 @@ class StreamExtractor {
     return null;
   }
 
-  Future<StreamResult> resolve(String pageUrl) async {
+  static Future<StreamResult> resolve(String pageUrl) async {
     var streams = <String>[];
     final embed = embedGuess(pageUrl);
     final r = await noirGet(pageUrl, referer: pageUrl, timeout: const Duration(seconds: 10));
