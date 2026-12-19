@@ -24,6 +24,10 @@ class _HomePageState extends State<HomePage> {
   String _category = kCategories.first;
   List<VideoItem> _videos = [];
   bool _loading = true;
+  int _page = 1;
+  int _maxPage = 1;
+  final Map<int, List<VideoItem>> _pageCache = {};
+  final _scroll = ScrollController();
   StreamSubscription<List<VideoItem>>? _sub;
 
   @override
@@ -32,26 +36,45 @@ class _HomePageState extends State<HomePage> {
     _load(_category);
   }
 
-  void _load(String cat) {
+  void _load(String cat, {int page = 1}) {
     _sub?.cancel();
+    if (cat != _category) {
+      _pageCache.clear();
+      _maxPage = 1;
+    }
     setState(() {
       _category = cat;
+      _page = page;
       _loading = true;
-      _videos = [];
+      _videos = _pageCache[page] ?? [];
     });
-    _sub = Search.instance.stream(cat.toLowerCase(), channel: 'home').listen(
-      (list) {
-        if (mounted) {
-          setState(() {
-            _videos = list;
-            _loading = false;
-          });
-        }
-      },
-      onDone: () {
-        if (mounted) setState(() => _loading = false);
-      },
-    );
+    _sub = Search.instance
+        .stream(cat.toLowerCase(), channel: 'home', page: page)
+        .listen(
+          (list) {
+            if (mounted) {
+              setState(() {
+                _videos = list;
+                _loading = false;
+                _pageCache[page] = list;
+                // A full page means a next page almost certainly exists;
+                // it is only numbered once probed by visiting it.
+                if (list.length >= 20 && _maxPage < page + 1) {
+                  _maxPage = page + 1;
+                }
+              });
+            }
+          },
+          onDone: () {
+            if (mounted) setState(() => _loading = false);
+          },
+        );
+  }
+
+  void _goPage(int page) {
+    if (page == _page || page < 1) return;
+    _scroll.jumpTo(0);
+    _load(_category, page: page);
   }
 
   @override
@@ -65,6 +88,7 @@ class _HomePageState extends State<HomePage> {
     final store = Store.instance;
     final m = context.margin;
     return CustomScrollView(
+      controller: _scroll,
       physics: scrollPhysics,
       scrollCacheExtent: const ScrollCacheExtent.pixels(700),
       slivers: [
@@ -99,13 +123,15 @@ class _HomePageState extends State<HomePage> {
         ListenableBuilder(
           listenable: store,
           builder: (_, __) {
-            final history =
-                store.history.where((v) => v.thumb.trim().isNotEmpty).toList();
+            final history = store.history
+                .where((v) => v.thumb.trim().isNotEmpty)
+                .toList();
             if (history.isEmpty) {
               return const SliverToBoxAdapter(child: SizedBox.shrink());
             }
-            final w =
-                MediaQuery.sizeOf(context).shortestSide < 600 ? 220.0 : 260.0;
+            final w = MediaQuery.sizeOf(context).shortestSide < 600
+                ? 220.0
+                : 260.0;
             return SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -136,8 +162,12 @@ class _HomePageState extends State<HomePage> {
         ),
         if (_videos.isEmpty)
           SliverToBoxAdapter(
-            child: SectionTitle('Latest $_category',
-                key: ValueKey('latest-$_category'), top: 16, bottom: 10),
+            child: SectionTitle(
+              'Latest $_category',
+              key: ValueKey('latest-$_category'),
+              top: 16,
+              bottom: 10,
+            ),
           ),
         if (_loading && _videos.isEmpty)
           const SliverSkeletonGrid()
@@ -154,14 +184,21 @@ class _HomePageState extends State<HomePage> {
           )
         else ...[
           SliverToBoxAdapter(
-            child: SectionTitle('Latest $_category',
-                key: ValueKey('latest-$_category'), top: 16, bottom: 10),
+            child: SectionTitle(
+              'Latest $_category',
+              key: ValueKey('latest-$_category'),
+              top: 16,
+              bottom: 10,
+            ),
           ),
           SliverVideoGrid(
-              key: ValueKey('grid-$_category'),
-              videos: _videos,
-              related: _videos,
-            ),
+            key: ValueKey('grid-$_category-$_page'),
+            videos: _videos,
+            related: _videos,
+          ),
+          SliverToBoxAdapter(
+            child: PageBar(page: _page, maxPage: _maxPage, onPage: _goPage),
+          ),
         ],
       ],
     );

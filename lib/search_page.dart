@@ -28,6 +28,11 @@ class _SearchPageState extends State<SearchPage> {
   final _node = FocusNode();
   List<VideoItem> _videos = [];
   bool _loading = false, _searched = false;
+  int _page = 1;
+  int _maxPage = 1;
+  String _query = '';
+  final Map<int, List<VideoItem>> _pageCache = {};
+  final _scroll = ScrollController();
   StreamSubscription<List<VideoItem>>? _sub;
   Timer? _debounce;
 
@@ -38,29 +43,47 @@ class _SearchPageState extends State<SearchPage> {
     _node.addListener(() => setState(() {}));
   }
 
-  void _search(String q) {
+  void _search(String q, {int page = 1}) {
     q = q.trim();
     if (q.length < _minLength) return;
-    Store.instance.addSearch(q);
+    if (page == 1) Store.instance.addSearch(q);
+    if (q != _query) {
+      _pageCache.clear();
+      _maxPage = 1;
+    }
+    _query = q;
     _sub?.cancel();
     setState(() {
       _loading = true;
       _searched = true;
-      _videos = [];
+      _page = page;
+      _videos = _pageCache[page] ?? [];
     });
-    _sub = Search.instance.stream(q).listen(
-      (list) {
-        if (mounted) {
-          setState(() {
-            _videos = list;
-            _loading = false;
-          });
-        }
-      },
-      onDone: () {
-        if (mounted) setState(() => _loading = false);
-      },
-    );
+    _sub = Search.instance
+        .stream(q, page: page)
+        .listen(
+          (list) {
+            if (mounted) {
+              setState(() {
+                _videos = list;
+                _loading = false;
+                _pageCache[page] = list;
+                if (list.length >= 20 && _maxPage < page + 1) {
+                  _maxPage = page + 1;
+                }
+              });
+            }
+          },
+          onDone: () {
+            if (mounted) setState(() => _loading = false);
+          },
+        );
+  }
+
+  void _goPage(int page) {
+    if (page == _page || page < 1 || _query.isEmpty) return;
+    _scroll.jumpTo(0);
+    _search(_query, page: page);
   }
 
   void _onChanged(String v) {
@@ -132,8 +155,9 @@ class _SearchPageState extends State<SearchPage> {
               color: N.fill,
               borderRadius: BorderRadius.circular(N.rField),
               border: Border.all(
-                color:
-                    focused ? N.red.withValues(alpha: 0.8) : Colors.transparent,
+                color: focused
+                    ? N.red.withValues(alpha: 0.8)
+                    : Colors.transparent,
                 width: focused ? 1.2 : 0.5,
               ),
             ),
@@ -149,8 +173,9 @@ class _SearchPageState extends State<SearchPage> {
                     focusNode: _node,
                     maxLines: 1,
                     textInputAction: TextInputAction.search,
-                    keyboardAppearance:
-                        N.dark ? Brightness.dark : Brightness.light,
+                    keyboardAppearance: N.dark
+                        ? Brightness.dark
+                        : Brightness.light,
                     cursorColor: N.red,
                     onChanged: _onChanged,
                     onSubmitted: _search,
@@ -255,6 +280,7 @@ class _SearchPageState extends State<SearchPage> {
     final store = Store.instance;
     final m = context.margin;
     return CustomScrollView(
+      controller: _scroll,
       physics: scrollPhysics,
       scrollCacheExtent: const ScrollCacheExtent.pixels(700),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -274,11 +300,13 @@ class _SearchPageState extends State<SearchPage> {
               final items = typed.isEmpty
                   ? store.searches
                   : store.searches
-                      .where((s) =>
-                          s.toLowerCase().startsWith(typed) &&
-                          s.toLowerCase() != typed)
-                      .take(5)
-                      .toList();
+                        .where(
+                          (s) =>
+                              s.toLowerCase().startsWith(typed) &&
+                              s.toLowerCase() != typed,
+                        )
+                        .take(5)
+                        .toList();
               if (typed.isEmpty && items.isEmpty) {
                 return const SliverFillRemaining(
                   hasScrollBody: false,
@@ -335,8 +363,12 @@ class _SearchPageState extends State<SearchPage> {
               onAction: _cancel,
             ),
           )
-        else
+        else ...[
           SliverVideoGrid(videos: _videos, top: 8),
+          SliverToBoxAdapter(
+            child: PageBar(page: _page, maxPage: _maxPage, onPage: _goPage),
+          ),
+        ],
       ],
     );
   }

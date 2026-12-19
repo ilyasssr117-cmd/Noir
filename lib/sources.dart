@@ -14,8 +14,18 @@
 class SourceDef {
   final String host;
   final List<String> templates;
+
+  /// Verified page-N template ({page}), real-request checked 2026-12-19:
+  /// page 2 returned different real cards vs page 1. Null = page 1 only
+  /// (evidence comment at that source).
+  final String? pageTemplate;
   final bool primary;
-  const SourceDef(this.host, this.templates, {this.primary = false});
+  const SourceDef(
+    this.host,
+    this.templates, {
+    this.primary = false,
+    this.pageTemplate,
+  });
   List<String> urlsFor(String q) {
     final enc = Uri.encodeQueryComponent(q);
     var slug = q
@@ -39,94 +49,262 @@ class SourceDef {
         )
         .toList();
   }
+
+  List<String> pageUrlsFor(String q, int page) {
+    if (page <= 1) return urlsFor(q);
+    final t = pageTemplate;
+    if (t == null) return const [];
+    final enc = Uri.encodeQueryComponent(q);
+    var slug = q
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    if (slug.isEmpty && q.trim().isNotEmpty) {
+      slug = Uri.encodeComponent(q.trim().toLowerCase());
+    }
+    final plus = q.trim().replaceAll(RegExp(r'\s+'), '+');
+    return [
+      t
+          .replaceAll('{q}', enc)
+          .replaceAll('{slug}', slug)
+          .replaceAll('{plus}', plus)
+          .replaceAll('{page}', '$page'),
+    ];
+  }
 }
 
 const List<SourceDef> kSources = [
-  SourceDef('enwww.ifuqyou.com', ['https://enmob.ifuqyou.com/search/{slug}/'],
-      primary: true), // verified: 8 cards
-  SourceDef('watchporn.to', ['https://watchporn.to/search/{slug}'],
-      primary: true), // verified: 39 cards
-  SourceDef('www.porngo.com', ['https://www.porngo.com/search/{slug}/'],
-      primary: true), // verified: 10 cards
-  SourceDef('www.porntrex.com', ['https://www.porntrex.com/search/{slug}/'],
-      primary: true), // verified: 40 cards
-  SourceDef('www.redtube.com', ['https://www.redtube.com/?search={plus}'],
-      primary: true), // verified: 6 cards
   SourceDef(
-      'www.tnaflix.com', ['https://www.tnaflix.com/search.php?what={plus}'],
-      primary: true), // verified: 23 cards
-  SourceDef('www.whoreshub.com', ['https://www.whoreshub.com/search/{slug}/'],
-      primary: true), // verified: 17 cards
-  SourceDef('www.xnxx.com', ['https://www.xnxx.com/search/{slug}'],
-      primary: true), // verified: 24 cards
-  SourceDef('www.youporn.com', ['https://www.youporn.com/search/?query={plus}'],
-      primary: true), // verified: 7 cards
-  SourceDef('x-fetish.tube', ['https://x-fetish.tube/search/{slug}/'],
-      primary: true), // verified: 34 cards
-  SourceDef('findhername.net',
-      ['https://findhername.net/search/?q={q}']), // verified: 20 cards
-  SourceDef('gotanynudes.com',
-      ['https://gotanynudes.com/?s={q}']), // verified: 12 cards
-  SourceDef('hornyfans.to',
-      ['https://hornyfans.to/search/?q={q}']), // verified: 24 cards
-  SourceDef('hornyfap.tv',
-      ['https://hornyfap.tv/search/?q={q}']), // verified: 20 cards
+    'enwww.ifuqyou.com',
+    ['https://enmob.ifuqyou.com/search/{slug}/'],
+    primary: true,
+    pageTemplate:
+        'https://enmob.ifuqyou.com/search/{slug}/?mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 8 cards
   SourceDef(
-      'leak.xxx', ['https://leak.xxx/search/?q={q}']), // verified: 24 cards
-  SourceDef('pimpbunny.com',
-      ['https://pimpbunny.com/search/{slug}/']), // verified: 30 cards
-  SourceDef('porn4fans.com',
-      ['https://www.porn4fans.com/search/?q={q}']), // verified: 10 cards
+    'watchporn.to',
+    ['https://watchporn.to/search/{slug}'],
+    primary: true,
+    pageTemplate:
+        'https://watchporn.to/search/{slug}?mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 39 cards
   SourceDef(
-      'porndd.com', ['https://porndd.com/search/?q={q}']), // verified: 22 cards
+    'www.porngo.com',
+    ['https://www.porngo.com/search/{slug}/'],
+    primary: true,
+    pageTemplate: 'https://www.porngo.com/search/{slug}/{page}/',
+  ), // verified: 10 cards
   SourceDef(
-      'porntn.com', ['https://porntn.com/video/?q={q}']), // verified: 14 cards
-  SourceDef('shareanynudes.com',
-      ['https://shareanynudes.com/search/?q={q}']), // verified: 19 cards
-  SourceDef('sheeshfans.com',
-      ['https://sheeshfans.com/search/?q={q}']), // verified: 14 cards
+    'www.porntrex.com',
+    ['https://www.porntrex.com/search/{slug}/'],
+    primary: true,
+    pageTemplate: 'https://www.porntrex.com/search/{slug}/{page}/',
+  ), // verified: 40 cards
   SourceDef(
-      'thotflix.com', ['https://thotflix.com/?s={q}']), // verified: 12 cards
+    'www.redtube.com',
+    ['https://www.redtube.com/?search={plus}'],
+    primary: true,
+    pageTemplate: 'https://www.redtube.com/?search={plus}&page={page}',
+  ), // verified: 6 cards
   SourceDef(
-      'thothd.com', ['https://thothd.com/search/?q={q}']), // verified: 20 cards
+    'www.tnaflix.com',
+    ['https://www.tnaflix.com/search.php?what={plus}'],
+    primary: true,
+    pageTemplate: 'https://www.tnaflix.com/search?what={plus}&page={page}',
+  ), // verified: 23 cards
   SourceDef(
-      'thotslife.com', ['https://thotslife.com/?s={q}']), // verified: 16 cards
-  SourceDef('tsthots.com',
-      ['https://tsthots.com/search/?q={q}']), // verified: 23 cards
-  SourceDef('ultrathots.com',
-      ['https://ultrathots.com/search/?q={q}']), // verified: 23 cards
-  SourceDef('viralxxxporn.com',
-      ['https://viralxxxporn.com/search/?q={q}']), // verified: 16 cards
-  SourceDef('www.3movs.com',
-      ['https://www.3movs.com/search_videos/?q={q}']), // verified: 10 cards
-  SourceDef('www.tube8.com',
-      ['https://www.tube8.com/searches.html?q={q}']), // verified: 5 cards
+    'www.whoreshub.com',
+    ['https://www.whoreshub.com/search/{slug}/'],
+    primary: true,
+    pageTemplate:
+        'https://www.whoreshub.com/search/{slug}/?mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 17 cards
   SourceDef(
-      'x-tg.tube', ['https://x-tg.tube/search/?q={q}']), // verified: 38 cards
-  SourceDef('xxbrits.com',
-      ['https://www.xxbrits.com/search/?q={q}']), // verified: 21 cards
-  SourceDef('xxthots.com',
-      ['https://xxthots.com/search/?q={q}']), // verified: 15 cards
+    'www.xnxx.com',
+    ['https://www.xnxx.com/search/{slug}'],
+    primary: true,
+    pageTemplate: 'https://www.xnxx.com/search/{slug}/{page}',
+  ), // verified: 24 cards
+  SourceDef(
+    'www.youporn.com',
+    ['https://www.youporn.com/search/?query={plus}'],
+    primary: true,
+    pageTemplate: 'https://www.youporn.com/search/?query={plus}&page={page}',
+  ), // verified: 7 cards
+  SourceDef(
+    'x-fetish.tube',
+    ['https://x-fetish.tube/search/{slug}/'],
+    primary: true,
+    pageTemplate: 'https://x-fetish.tube/search/{slug}/{page}/',
+  ), // verified: 34 cards
+  SourceDef(
+    'findhername.net',
+    ['https://findhername.net/search/?q={q}'],
+    pageTemplate:
+        'https://findhername.net/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 20 cards
+  SourceDef(
+    'gotanynudes.com',
+    ['https://gotanynudes.com/?s={q}'],
+    pageTemplate: 'https://gotanynudes.com/page/{page}/?s={q}',
+  ), // verified: 12 cards
+  SourceDef(
+    'hornyfans.to',
+    ['https://hornyfans.to/search/?q={q}'],
+    pageTemplate:
+        'https://hornyfans.to/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 24 cards
+  SourceDef(
+    'hornyfap.tv',
+    ['https://hornyfap.tv/search/?q={q}'],
+    pageTemplate:
+        'https://hornyfap.tv/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 20 cards
+  SourceDef(
+    'leak.xxx',
+    ['https://leak.xxx/search/?q={q}'],
+    pageTemplate:
+        'https://leak.xxx/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 24 cards
+
+  // page1 only: 403 from VM, pagination unverifiable
+  SourceDef('pimpbunny.com', [
+    'https://pimpbunny.com/search/{slug}/',
+  ]), // verified: 30 cards
+  SourceDef(
+    'porn4fans.com',
+    ['https://www.porn4fans.com/search/?q={q}'],
+    pageTemplate:
+        'https://www.porn4fans.com/search/?q={q}&mode=async&function=get_block&block_id=custom_list_videos_videos_list_search_result&from_videos={page}',
+  ), // verified: 10 cards
+  SourceDef(
+    'porndd.com',
+    ['https://porndd.com/search/?q={q}'],
+    pageTemplate:
+        'https://porndd.com/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 22 cards
+  SourceDef(
+    'porntn.com',
+    ['https://porntn.com/video/?q={q}'],
+    pageTemplate:
+        'https://porntn.com/video/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 14 cards
+  SourceDef(
+    'shareanynudes.com',
+    ['https://shareanynudes.com/search/?q={q}'],
+    pageTemplate:
+        'https://shareanynudes.com/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 19 cards
+  SourceDef(
+    'sheeshfans.com',
+    ['https://sheeshfans.com/search/?q={q}'],
+    pageTemplate:
+        'https://sheeshfans.com/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 14 cards
+  SourceDef(
+    'thotflix.com',
+    ['https://thotflix.com/?s={q}'],
+    pageTemplate: 'https://thotflix.com/page/{page}/?s={q}',
+  ), // verified: 12 cards
+  SourceDef(
+    'thothd.com',
+    ['https://thothd.com/search/?q={q}'],
+    pageTemplate:
+        'https://thothd.com/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 20 cards
+  SourceDef(
+    'thotslife.com',
+    ['https://thotslife.com/?s={q}'],
+    pageTemplate: 'https://thotslife.com/page/{page}/?s={q}',
+  ), // verified: 16 cards
+  SourceDef(
+    'tsthots.com',
+    ['https://tsthots.com/search/?q={q}'],
+    pageTemplate:
+        'https://tsthots.com/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 23 cards
+
+  // page1 only: 403 from VM, pagination unverifiable
+  SourceDef('ultrathots.com', [
+    'https://ultrathots.com/search/?q={q}',
+  ]), // verified: 23 cards
+  SourceDef(
+    'viralxxxporn.com',
+    ['https://viralxxxporn.com/search/?q={q}'],
+    pageTemplate:
+        'https://viralxxxporn.com/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 16 cards
+  SourceDef(
+    'www.3movs.com',
+    ['https://www.3movs.com/search_videos/?q={q}'],
+    pageTemplate:
+        'https://www.3movs.com/search_videos/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 10 cards
+  SourceDef(
+    'www.tube8.com',
+    ['https://www.tube8.com/searches.html?q={q}'],
+    pageTemplate: 'https://www.tube8.com/searches.html/?q={q}&page={page}',
+  ), // verified: 5 cards
+  SourceDef(
+    'x-tg.tube',
+    ['https://x-tg.tube/search/?q={q}'],
+  ), // verified: 38 cards; page1 only: /search/2/?q= returns byte-identical page 1 (active=1), server bug verified
+  SourceDef(
+    'xxbrits.com',
+    ['https://www.xxbrits.com/search/?q={q}'],
+    pageTemplate:
+        'https://www.xxbrits.com/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 21 cards
+  SourceDef(
+    'xxthots.com',
+    ['https://xxthots.com/search/?q={q}'],
+    pageTemplate:
+        'https://xxthots.com/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
+  ), // verified: 15 cards
   // Re-added 2026-12-19 with per-site playback methods (streams.dart).
   SourceDef(
-      'www.eporner.com',
-      [
-        'https://www.eporner.com/api/v2/video/search/?query={q}&per_page=30&thumbsize=big&order=top-weekly&gay=0&lq=0&format=json'
-      ],
-      primary: true), // verified: 29 cards, XHR hash method
-  SourceDef('fullporner.com', ['https://fullporner.com/search?q={q}'],
-      primary: true), // verified: 24 cards, player iframe method
-  SourceDef('www.youjizz.com', ['https://www.youjizz.com/search/{slug}-1.html'],
-      primary: true), // verified: 18 cards, dataEncodings
-  SourceDef('thotchicks.com', ['https://thotchicks.com/?s={q}']),
+    'www.eporner.com',
+    [
+      'https://www.eporner.com/api/v2/video/search/?query={q}&per_page=30&thumbsize=big&order=top-weekly&gay=0&lq=0&format=json',
+    ],
+    primary: true,
+    pageTemplate:
+        'https://www.eporner.com/api/v2/video/search/?query={q}&per_page=30&page={page}&thumbsize=big&order=top-weekly&gay=0&lq=0&format=json',
+  ), // verified: 29 cards, XHR hash method
+  SourceDef(
+    'fullporner.com',
+    ['https://fullporner.com/search?q={q}'],
+    primary: true,
+    pageTemplate: 'https://fullporner.com/search?q={q}&p={page}',
+  ), // verified: 24 cards, player iframe method
+  SourceDef(
+    'www.youjizz.com',
+    ['https://www.youjizz.com/search/{slug}-1.html'],
+    primary: true,
+    pageTemplate: 'https://www.youjizz.com/search/{slug}-{page}.html',
+  ), // verified: 18 cards, dataEncodings
+  SourceDef(
+    'thotchicks.com',
+    ['https://thotchicks.com/?s={q}'],
+    pageTemplate: 'https://thotchicks.com/search/{slug}/page/{page}/',
+  ),
   // verified: 20 cards, thotplay AES embed
+  // page1 only: no pagination holder in HTML even broad query, ajax 404, slug /2/ 404
   SourceDef('hornyleak.tv', ['https://www.hornyleak.tv/search/?q={q}']),
   // verified: 11 cards, hdplayer iframe chain
-  SourceDef('influencersgonewild.com',
-      ['https://influencersgonewild.com/?s={q}']), // verified: 12 cards
-  SourceDef('leakporner.com', ['https://tv.leakporner.com/?s={q}']),
+  SourceDef(
+    'influencersgonewild.com',
+    ['https://influencersgonewild.com/?s={q}'],
+    pageTemplate: 'https://influencersgonewild.com/page/{page}/?s={q}',
+  ), // verified: 12 cards
+  SourceDef('leakporner.com', [
+    'https://tv.leakporner.com/?s={q}',
+  ], pageTemplate: 'https://tv.leakporner.com/page/{page}/?s={q}'),
   // verified: 40 cards, kau API + vidara
-  SourceDef('leakslove.com', ['https://leakslove.com/?s={q}']),
+  SourceDef('leakslove.com', [
+    'https://leakslove.com/?s={q}',
+  ], pageTemplate: 'https://leakslove.com/page/{page}/?s={q}'),
   // verified: 19 cards, lplaygo packed config
 ];
 

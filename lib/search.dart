@@ -14,8 +14,10 @@ import 'sources.dart';
 /// HTML parsing is CPU heavy (a search page can be 1 MB of markup). It runs
 /// on a short-lived isolate so scrolling and animations never stall.
 Future<List<VideoItem>> _parseAsync(
-        String body, String pageUrl, String query) =>
-    Isolate.run(() => SearchParser.parse(body, pageUrl, query));
+  String body,
+  String pageUrl,
+  String query,
+) => Isolate.run(() => SearchParser.parse(body, pageUrl, query));
 
 /// A result is shown ONLY if it has a real thumbnail AND a real duration —
 /// anything without minutes is dropped, which also kills language links,
@@ -254,9 +256,10 @@ abstract final class SearchParser {
       final text = el.text.replaceAll(RegExp(r'\s+'), ' ');
       if (text.length <= 700) {
         for (final link in el.querySelectorAll('a[href]')) {
-          final lt = (link.attributes['title'] ?? link.text)
-              .trim()
-              .replaceAll(RegExp(r'\s+'), ' ');
+          final lt = (link.attributes['title'] ?? link.text).trim().replaceAll(
+            RegExp(r'\s+'),
+            ' ',
+          );
           if (lt.length > title.length) title = lt;
         }
         if (title.length >= 4) return title;
@@ -281,7 +284,9 @@ abstract final class SearchParser {
     final seen = <String>{};
     for (final a in doc.querySelectorAll('a[href]')) {
       final href = a.attributes['href'] ?? '';
-      if (href.isEmpty || href.startsWith('#') || href.startsWith('javascript')) {
+      if (href.isEmpty ||
+          href.startsWith('#') ||
+          href.startsWith('javascript')) {
         continue;
       }
       final img = a.querySelector('img');
@@ -385,8 +390,13 @@ class Search {
   bool _stale(String ch, int gen) => _gens[ch] != gen;
 
   Future<List<VideoItem>> _fetch(
-      SourceDef s, String query, String ch, int gen) async {
-    for (final url in s.urlsFor(query)) {
+    SourceDef s,
+    String query,
+    String ch,
+    int gen, {
+    int page = 1,
+  }) async {
+    for (final url in s.pageUrlsFor(query, page)) {
       if (_stale(ch, gen)) return const [];
       final r = await get(
         url,
@@ -415,10 +425,13 @@ class Search {
     }
   }
 
-  Stream<List<VideoItem>> stream(String query,
-      {String channel = 'search'}) async* {
+  Stream<List<VideoItem>> stream(
+    String query, {
+    String channel = 'search',
+    int page = 1,
+  }) async* {
     final gen = _gens[channel] = (_gens[channel] ?? 0) + 1;
-    final key = query.trim().toLowerCase();
+    final key = '${query.trim().toLowerCase()}#$page';
 
     // 1) Memory, then disk. Fresh -> done. Stale -> show it, then refresh.
     var shown = false;
@@ -463,10 +476,12 @@ class Search {
     final clock = Stopwatch()..start();
     var lastYield = -1000;
     var changed = false;
-    await for (final list in Stream.fromFutures(sources.map((s) {
-      queried++;
-      return _fetch(s, query, channel, gen);
-    }))) {
+    await for (final list in Stream.fromFutures(
+      sources.map((s) {
+        queried++;
+        return _fetch(s, query, channel, gen, page: page);
+      }),
+    )) {
       if (_stale(channel, gen)) return;
       for (final v in list) {
         if (byUrl.putIfAbsent(v.key, () => v) == v) changed = true;
@@ -481,7 +496,7 @@ class Search {
       // No early exit at _maxResults: remaining sources still finish
       // so every site was truly searched; snapshot caps display.
     }
-    assert(queried == sources.length);
+    assert(page > 1 || queried == sources.length);
     if (_stale(channel, gen)) return;
     final fin = snapshot();
     if (fin.isNotEmpty) {

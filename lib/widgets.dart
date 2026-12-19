@@ -111,8 +111,10 @@ class VideoThumb extends StatelessWidget {
   Widget build(BuildContext context) {
     return CachedNetworkImage(
       imageUrl: video.thumb,
-      httpHeaders: headers(video.referer.isEmpty ? video.url : video.referer,
-          forUrl: video.thumb),
+      httpHeaders: headers(
+        video.referer.isEmpty ? video.url : video.referer,
+        forUrl: video.thumb,
+      ),
       fit: BoxFit.cover,
       cacheManager: NoirImageCache.instance,
       // Decode at display size (RAM) and store a resized copy (disk).
@@ -258,22 +260,22 @@ class DurationBadge extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          text,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 11,
-            height: 1.2,
-            fontWeight: FontWeight.w600,
-            fontFeatures: [FontFeature.tabularFigures()],
-          ),
-        ),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+    decoration: BoxDecoration(
+      color: Colors.black.withValues(alpha: 0.72),
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: Text(
+      text,
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 11,
+        height: 1.2,
+        fontWeight: FontWeight.w600,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
+    ),
+  );
 }
 
 /// Section heading: 22pt bold, like Apple Music / App Store shelves.
@@ -283,23 +285,22 @@ class SectionTitle extends StatelessWidget {
   final double top, bottom;
   @override
   Widget build(BuildContext context) => Padding(
-        padding:
-            EdgeInsets.fromLTRB(context.margin, top, context.margin, bottom),
-        child: Row(
-          children: [
-            Container(
-              width: 3,
-              height: 16,
-              decoration: BoxDecoration(
-                color: N.red,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(text, style: N.head),
-          ],
+    padding: EdgeInsets.fromLTRB(context.margin, top, context.margin, bottom),
+    child: Row(
+      children: [
+        Container(
+          width: 3,
+          height: 16,
+          decoration: BoxDecoration(
+            color: N.red,
+            borderRadius: BorderRadius.circular(2),
+          ),
         ),
-      );
+        const SizedBox(width: 8),
+        Text(text, style: N.head),
+      ],
+    ),
+  );
 }
 
 /// Height of two title lines at the user's text scale.
@@ -318,8 +319,8 @@ SliverGridDelegate videoGridDelegate(BuildContext context) {
   final cols = inner >= 900
       ? 4
       : inner >= 560
-          ? 3
-          : 2;
+      ? 3
+      : 2;
   final cellW = (inner - gap * (cols - 1)) / cols;
   return SliverGridDelegateWithFixedCrossAxisCount(
     crossAxisCount: cols,
@@ -330,11 +331,12 @@ SliverGridDelegate videoGridDelegate(BuildContext context) {
 }
 
 class VideoCard extends StatelessWidget {
-  const VideoCard(
-      {super.key,
-      required this.video,
-      this.related = const [],
-      this.memWidth = 520});
+  const VideoCard({
+    super.key,
+    required this.video,
+    this.related = const [],
+    this.memWidth = 520,
+  });
   final VideoItem video;
   final List<VideoItem> related;
   final int memWidth;
@@ -624,16 +626,16 @@ class _SkeletonState extends State<SliverSkeletonGrid>
   }
 
   Widget _bar(double f) => FractionallySizedBox(
-        widthFactor: f,
-        alignment: Alignment.centerLeft,
-        child: Container(
-          height: 10,
-          decoration: BoxDecoration(
-            color: N.surface2,
-            borderRadius: BorderRadius.circular(5),
-          ),
-        ),
-      );
+    widthFactor: f,
+    alignment: Alignment.centerLeft,
+    child: Container(
+      height: 10,
+      decoration: BoxDecoration(
+        color: N.surface2,
+        borderRadius: BorderRadius.circular(5),
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -665,6 +667,85 @@ class _SkeletonState extends State<SliverSkeletonGrid>
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Numbered pager: 1 2 3 … with prev/next. Only pages known to exist
+/// are shown; the current page is highlighted in signal red.
+class PageBar extends StatelessWidget {
+  const PageBar({
+    super.key,
+    required this.page,
+    required this.maxPage,
+    required this.onPage,
+  });
+  final int page;
+  final int maxPage;
+  final ValueChanged<int> onPage;
+
+  @override
+  Widget build(BuildContext context) {
+    if (maxPage <= 1) return const SizedBox.shrink();
+    Widget btn(
+      String label,
+      int target, {
+      bool selected = false,
+      bool enabled = true,
+    }) {
+      return CupertinoButton(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(40, 40),
+        onPressed: enabled ? () => onPage(target) : null,
+        child: Container(
+          width: 36,
+          height: 36,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? N.redDark : N.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: N.line, width: 0.5),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: selected
+                  ? CupertinoColors.white
+                  : enabled
+                  ? N.text
+                  : N.sub,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final pages = <int>{
+      1,
+      if (page > 2) page - 1,
+      page,
+      if (page < maxPage) page + 1,
+      maxPage,
+    }.toList()..sort();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(context.margin, 18, context.margin, 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          btn('‹', page - 1, enabled: page > 1),
+          for (var i = 0; i < pages.length; i++) ...[
+            if (i > 0 && pages[i] > pages[i - 1] + 1)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 2),
+                child: Text('…'),
+              ),
+            btn('${pages[i]}', pages[i], selected: pages[i] == page),
+          ],
+          btn('›', page + 1, enabled: page < maxPage),
+        ],
       ),
     );
   }
