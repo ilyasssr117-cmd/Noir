@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+// ScrollCacheExtent is not re-exported by cupertino_ui on Flutter 3.47.7 (CI),
+// so import it explicitly; locally cupertino_ui re-exports it.
+// ignore: unnecessary_import
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
