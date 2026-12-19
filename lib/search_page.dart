@@ -264,7 +264,7 @@ class _SearchPageState extends State<SearchPage> {
       physics: scrollPhysics,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
-        navBar('Search'),
+        navBar(context, 'Search'),
         SliverToBoxAdapter(
           child: Padding(
             padding: EdgeInsets.fromLTRB(m, 8, m, 8),

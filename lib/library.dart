@@ -36,7 +36,7 @@ class _LibraryPageState extends State<LibraryPage> {
         return CustomScrollView(
           physics: scrollPhysics,
           slivers: [
-            navBar('Library'),
+            navBar(context, 'Library'),
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(m, 8, m, 12),

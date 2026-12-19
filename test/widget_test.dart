@@ -20,8 +20,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 void _iphone(WidgetTester tester) {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
-  tester.view.padding = const FakeViewPadding(bottom: 34);
-  tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+  tester.view.padding = const FakeViewPadding(top: 59, bottom: 34);
+  tester.view.viewPadding = const FakeViewPadding(top: 59, bottom: 34);
   addTearDown(tester.view.reset);
 }
 
@@ -381,6 +381,23 @@ void main() {
     // Last storage row must be reachable above the dock.
     final row = tester.getRect(find.text('Clear Favorites'));
     expect(row.bottom, lessThan(844 - 58));
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('large titles are not clipped by the safe-area inset',
+      (tester) async {
+    await _pumpApp(tester);
+    // Home title must sit fully below the 59pt Dynamic Island inset.
+    var rect = tester.getRect(find.text('Home').first);
+    expect(rect.top, greaterThanOrEqualTo(59),
+        reason: 'Home title clipped by safe area: $rect');
+    expect(rect.height, greaterThan(24));
+    await _tapTab(tester, 3);
+    rect = tester.getRect(find.text('Settings').first);
+    expect(rect.top, greaterThanOrEqualTo(59),
+        reason: 'Settings title clipped by safe area: $rect');
+    expect(rect.height, greaterThan(24));
+    expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 1));
   });
 }

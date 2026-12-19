@@ -198,7 +198,7 @@ class _Indicator extends StatelessWidget {
     final r = BorderRadius.circular(Radii.dock - kDockPadding);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: N.red.withValues(alpha: N.dark ? 0.16 : 0.12),
+        color: N.red.withValues(alpha: N.dark ? 0.14 : 0.10),
         borderRadius: r,
         border: Border.all(
           color: N.red.withValues(alpha: N.dark ? 0.28 : 0.22),
@@ -256,7 +256,7 @@ class _Item extends StatelessWidget {
                 scale: active ? 1.08 : 1,
                 duration: Motion.quick,
                 curve: Motion.curve,
-                child: Icon(icon, size: 22, color: color),
+                child: Icon(icon, size: 21, color: color),
               ),
               if (!compact) ...[
                 const SizedBox(height: 3),

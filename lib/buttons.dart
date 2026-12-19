@@ -68,7 +68,7 @@ class NoirButton extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 17,
+                  fontSize: 16,
                   fontWeight: FontWeight.w600,
                   color: fg,
                 ),
@@ -104,7 +104,7 @@ class NoirChip extends StatelessWidget {
       child: AnimatedContainer(
         duration: Motion.normal,
         curve: Motion.curve,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 13),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? N.redDark : N.fill,
@@ -117,7 +117,7 @@ class NoirChip extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 14,
+            fontSize: 13.5,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
             color: selected ? Colors.white : N.text,
           ),
@@ -231,7 +231,7 @@ class NoirSegmented<T extends Object> extends StatelessWidget {
         children: {
           for (final (v, label) in options)
             v: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
+              padding: const EdgeInsets.symmetric(vertical: 6),
               child: Text(
                 label,
                 maxLines: 1,

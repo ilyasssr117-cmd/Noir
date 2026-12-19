@@ -63,7 +63,7 @@ class _HomePageState extends State<HomePage> {
     return CustomScrollView(
       physics: scrollPhysics,
       slivers: [
-        navBar('Home'),
+        navBar(context, 'Home'),
         CupertinoSliverRefreshControl(
           onRefresh: () async {
             await Search.instance.clearCache();
@@ -72,11 +72,11 @@ class _HomePageState extends State<HomePage> {
         ),
         SliverToBoxAdapter(
           child: SizedBox(
-            height: 46,
+            height: 42,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               physics: scrollPhysics,
-              padding: EdgeInsets.symmetric(horizontal: m, vertical: 5),
+              padding: EdgeInsets.symmetric(horizontal: m, vertical: 3),
               itemCount: kCategories.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (_, i) {
@@ -129,7 +129,9 @@ class _HomePageState extends State<HomePage> {
             );
           },
         ),
-        SliverToBoxAdapter(child: SectionTitle(_category, top: 18, bottom: 10)),
+        if (_videos.isEmpty)
+          SliverToBoxAdapter(
+              child: SectionTitle(_category, top: 16, bottom: 10)),
         if (_loading && _videos.isEmpty)
           const SliverSkeletonGrid()
         else if (_videos.isEmpty)
@@ -143,8 +145,19 @@ class _HomePageState extends State<HomePage> {
               onAction: () => _load(_category),
             ),
           )
-        else
-          SliverVideoGrid(videos: _videos),
+        else ...[
+          SliverToBoxAdapter(
+            child: FeaturedHero(
+              video: _videos.first,
+              category: _category,
+              related: _videos,
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: SectionTitle('Latest $_category', top: 16, bottom: 10),
+          ),
+          SliverVideoGrid(videos: _videos.skip(1).toList(), related: _videos),
+        ],
       ],
     );
   }

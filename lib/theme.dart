@@ -20,7 +20,7 @@ abstract final class N {
   static Color get groupBg =>
       dark ? const Color(0xFF000000) : const Color(0xFFF2F2F7);
   static Color get surface =>
-      dark ? const Color(0xFF1C1C1E) : Colors.white; // grouped rows
+      dark ? const Color(0xFF17171A) : Colors.white; // grouped rows
   static Color get surface2 => dark
       ? const Color(0xFF2C2C2E)
       : const Color(0xFFE5E5EA); // image placeholders
@@ -28,7 +28,7 @@ abstract final class N {
       ? const Color(0xFF1D1D1F)
       : const Color(0xFFEEEEF0); // search field, chips, segmented
   static Color get line =>
-      dark ? const Color(0xFF38383A) : const Color(0xFFD1D1D6);
+      dark ? const Color(0xFF2E2E33) : const Color(0xFFD8D8DE);
   static Color get text => dark ? Colors.white : Colors.black;
   static Color get sub =>
       dark ? const Color(0xFF98989F) : const Color(0xFF6C6C70);
@@ -38,19 +38,19 @@ abstract final class N {
   static Color get glass =>
       dark ? const Color(0xB30C0C0E) : const Color(0xCCF7F7F9);
 
-  static const rCard = 12.0; // artwork corner
+  static const rCard = 14.0; // artwork corner
   static const rField = 12.0;
   static const dockBar = 58.0; // floating glass dock height
 
   static TextStyle get title => TextStyle(
-        fontSize: 28,
-        height: 1.1,
+        fontSize: 26,
+        height: 1.08,
         fontWeight: FontWeight.w700,
-        letterSpacing: 0.4,
+        letterSpacing: -0.4,
         color: text,
       );
   static TextStyle get head => TextStyle(
-        fontSize: 20,
+        fontSize: 19,
         height: 1.2,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.3,
@@ -58,14 +58,14 @@ abstract final class N {
       );
   static TextStyle get card => TextStyle(
         fontSize: 13.5,
-        height: 1.25,
-        fontWeight: FontWeight.w500,
+        height: 1.22,
+        fontWeight: FontWeight.w600,
         color: text,
       );
   static TextStyle get body =>
       TextStyle(fontSize: 15, height: 1.35, color: sub);
   static TextStyle get label =>
-      TextStyle(fontSize: 16, height: 1.25, color: text);
+      TextStyle(fontSize: 15, height: 1.25, color: text);
   static TextStyle get caption =>
       TextStyle(fontSize: 12, height: 1.3, color: sub);
   static TextStyle get overline => const TextStyle(
@@ -81,8 +81,8 @@ abstract final class N {
 abstract final class Radii {
   static const double pill = 999;
   static const double dock = 28; // floating bar; indicator = dock - padding
-  static const double button = 14;
-  static const double card = 16; // grouped lists
+  static const double button = 16;
+  static const double card = 18; // grouped lists
 }
 
 abstract final class Motion {
@@ -158,7 +158,7 @@ class _ToastPill extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             decoration: BoxDecoration(
               color:
-                  (N.dark ? const Color(0xFF2C2C2E) : const Color(0xFFF2F2F7))
+                  (N.dark ? const Color(0xFF26262B) : const Color(0xFFF2F2F7))
                       .withValues(alpha: 0.92),
               borderRadius: BorderRadius.circular(22),
               border: Border.all(color: N.line, width: 0.33),
@@ -266,22 +266,27 @@ const scrollPhysics = BouncingScrollPhysics(
 
 /// Compact glass navigation bar: 28pt title, blurred translucent
 /// background, hairline bottom. No huge empty large-title area.
-Widget navBar(String title, {bool grouped = false}) {
+Widget navBar(BuildContext context, String title, {bool grouped = false}) {
+  // The header extent MUST include the status-bar / Dynamic Island inset:
+  // a fixed 52-64pt extent with SafeArea inside left only a few points for
+  // the title on notched iPhones, clipping its top (reported on device).
+  final top = MediaQuery.viewPaddingOf(context).top;
   return SliverPersistentHeader(
     pinned: true,
-    delegate: _NavHeader(title, grouped),
+    delegate: _NavHeader(title, grouped, top),
   );
 }
 
 class _NavHeader extends SliverPersistentHeaderDelegate {
-  const _NavHeader(this.title, this.grouped);
+  const _NavHeader(this.title, this.grouped, this.topInset);
   final String title;
   final bool grouped;
+  final double topInset;
 
   @override
-  double get minExtent => 52;
+  double get minExtent => topInset + 50;
   @override
-  double get maxExtent => 64;
+  double get maxExtent => topInset + 62;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
@@ -305,13 +310,13 @@ class _NavHeader extends SliverPersistentHeaderDelegate {
             bottom: false,
             child: Padding(
               padding:
-                  EdgeInsets.fromLTRB(context.margin, 0, context.margin, 6),
+                  EdgeInsets.fromLTRB(context.margin, 0, context.margin, 8),
               child: Align(
                 alignment: Alignment.bottomLeft,
                 child: Text(
                   title,
                   style: TextStyle(
-                    fontSize: 28 - 6 * t,
+                    fontSize: 26 - 5 * t,
                     height: 1.1,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -0.4,
@@ -328,5 +333,5 @@ class _NavHeader extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(_NavHeader old) =>
-      title != old.title || grouped != old.grouped;
+      title != old.title || grouped != old.grouped || topInset != old.topInset;
 }
