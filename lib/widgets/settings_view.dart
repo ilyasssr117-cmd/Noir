@@ -83,7 +83,7 @@ class SettingsView extends StatelessWidget {
                     const order = ['auto', 'high', 'low'];
                     store.setQuality(order[(order.indexOf(store.quality) + 1) % order.length]);
                   }),
-              _Row(icon: Icons.gauge_rounded, color: AppColors.accentPlum,
+              _Row(icon: Icons.speed_rounded, color: AppColors.accentPlum,
                   title: 'Default speed', subtitle: '${store.speed}x',
                   onTap: () {
                     const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
