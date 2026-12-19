@@ -1,0 +1,140 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+const kUA =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 '
+    '(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+
+/// Referer is ALWAYS sent.
+Map<String, String> headers(String referer) => {
+  'User-Agent': kUA,
+  'Referer': referer.isEmpty ? 'https://www.google.com/' : referer,
+  'Accept': 'text/html,application/xhtml+xml,application/json,*/*',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
+
+/// One shared client: connections are kept alive and reused, so repeated
+/// requests to the same host skip the TCP/TLS handshake.
+final http.Client _client = http.Client();
+
+/// Limits simultaneous page loads. Dozens of sockets at once slow every
+/// request down and spike memory; a small pool finishes sooner.
+class _Gate {
+  _Gate(this.max);
+  final int max;
+  int _active = 0;
+  final _waiting = <Completer<void>>[];
+
+  Future<void> acquire() async {
+    if (_active < max) {
+      _active++;
+      return;
+    }
+    final c = Completer<void>();
+    _waiting.add(c);
+    await c.future; // slot is handed over by release()
+  }
+
+  void release() {
+    if (_waiting.isNotEmpty) {
+      _waiting.removeAt(0).complete();
+    } else {
+      _active--;
+    }
+  }
+}
+
+final _pageGate = _Gate(10);
+
+/// Largest page body we read. Search pages never need more, and cutting
+/// here bounds memory and parse time.
+const _maxBody = 1500 * 1024;
+
+Future<http.Response?> get(
+  String url, {
+  String referer = '',
+  Duration timeout = const Duration(seconds: 6),
+  int maxBytes = _maxBody,
+  bool Function()? cancelled,
+}) async {
+  await _pageGate.acquire();
+  try {
+    if (cancelled?.call() ?? false) return null;
+    final req = http.Request('GET', Uri.parse(url))
+      ..headers.addAll(headers(referer.isEmpty ? url : referer));
+    final resp = await _client.send(req).timeout(timeout);
+    if (resp.statusCode < 200 || resp.statusCode >= 400) {
+      await resp.stream.drain<void>().catchError((_) {});
+      return null;
+    }
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in resp.stream.timeout(timeout)) {
+      out.add(chunk);
+      if (out.length >= maxBytes) break;
+    }
+    final body = utf8.decode(out.takeBytes(), allowMalformed: true);
+    return http.Response(body, resp.statusCode, headers: resp.headers);
+  } catch (_) {
+    return null;
+  } finally {
+    _pageGate.release();
+  }
+}
+
+/// Validate a stream URL without downloading it: HEAD first, then a
+/// 1-byte Range GET. Returns (ok, contentType, totalBytes).
+Future<({bool ok, String type, int bytes})> probe(
+  String url,
+  String referer,
+) async {
+  final h = headers(referer);
+  try {
+    final r = await _client
+        .head(Uri.parse(url), headers: h)
+        .timeout(const Duration(seconds: 6));
+    final type = (r.headers['content-type'] ?? '').toLowerCase();
+    final len = int.tryParse(r.headers['content-length'] ?? '') ?? 0;
+    if (r.statusCode >= 200 && r.statusCode < 400 && _isVideoType(type, url)) {
+      return (ok: true, type: type, bytes: len);
+    }
+    if (r.statusCode == 403 || r.statusCode == 404 || r.statusCode == 410) {
+      return (ok: false, type: type, bytes: 0);
+    }
+  } catch (_) {}
+  try {
+    final req = http.Request('GET', Uri.parse(url));
+    req.headers.addAll({...h, 'Range': 'bytes=0-0'});
+    final r = await _client.send(req).timeout(const Duration(seconds: 6));
+    final type = (r.headers['content-type'] ?? '').toLowerCase();
+    var total = 0;
+    final range = r.headers['content-range'] ?? '';
+    final m = RegExp(r'/(\d+)').firstMatch(range);
+    if (m != null) total = int.parse(m.group(1)!);
+    await r.stream.drain<void>().timeout(
+      const Duration(seconds: 3),
+      onTimeout: () {},
+    );
+    final ok =
+        (r.statusCode == 200 || r.statusCode == 206) && _isVideoType(type, url);
+    return (ok: ok, type: type, bytes: total);
+  } catch (_) {
+    return (ok: false, type: '', bytes: 0);
+  }
+}
+
+bool _isVideoType(String type, String url) {
+  if (type.contains('video/') ||
+      type.contains('mpegurl') ||
+      type.contains('octet-stream')) {
+    return true;
+  }
+  // Some CDNs serve mp4 as text/plain; trust the extension then.
+  if ((type.isEmpty || type.contains('text/plain')) &&
+      RegExp(r'\.(mp4|m3u8|webm)(\?|$)').hasMatch(url.toLowerCase())) {
+    return true;
+  }
+  return false;
+}

@@ -1,20 +1,26 @@
 import 'package:flutter/material.dart';
-import 'app_theme.dart';
-import 'home_page.dart';
-import 'platform_ui.dart';
-import 'intro_page.dart';
-import 'library_hub_page.dart';
-import 'reels_page.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
+
+import 'buttons.dart';
+import 'dock.dart';
+import 'home.dart';
+import 'library.dart';
+import 'player.dart';
 import 'search_page.dart';
-import 'services/storage_service.dart';
-import 'widgets/bottom_bar.dart';
-import 'widgets/mini_player_overlay.dart';
-import 'widgets/settings_view.dart';
+import 'settings.dart';
+import 'store.dart';
+import 'theme.dart';
+import 'widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await applyBrowseOrientation();
-  await StorageService.instance.init();
+  // Decoded-image memory ceiling: thumbnails are small, so this holds far
+  // more than a screenful while keeping RAM predictable.
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 160
+    ..maximumSizeBytes = 56 << 20;
+  await browseOrientation();
+  await Store.instance.init();
   runApp(const NoirApp());
 }
 
@@ -22,7 +28,7 @@ class NoirApp extends StatelessWidget {
   const NoirApp({super.key});
   @override
   Widget build(BuildContext context) {
-    final store = StorageService.instance;
+    final store = Store.instance;
     return ListenableBuilder(
       listenable: store,
       builder: (_, __) {
@@ -35,12 +41,93 @@ class NoirApp extends StatelessWidget {
           title: 'NOIR',
           debugShowCheckedModeBanner: false,
           themeMode: mode,
-          theme: buildAppTheme(Brightness.light),
-          darkTheme: buildAppTheme(Brightness.dark),
-          scrollBehavior: const AppScrollBehavior(),
-          home: const IntroGate(child: Shell()),
+          theme: noirTheme(Brightness.light),
+          darkTheme: noirTheme(Brightness.dark),
+          builder: (context, child) {
+            N.dark = Theme.of(context).brightness == Brightness.dark;
+            // Dynamic Type: respected, clamped so layouts never overlap.
+            final mq = MediaQuery.of(context);
+            return MediaQuery(
+              data: mq.copyWith(
+                textScaler: mq.textScaler.clamp(
+                  minScaleFactor: 0.85,
+                  maxScaleFactor: 1.3,
+                ),
+              ),
+              child: child!,
+            );
+          },
+          home: store.ageConfirmed ? const Shell() : const AgeGate(),
         );
       },
+    );
+  }
+}
+
+class AgeGate extends StatelessWidget {
+  const AgeGate({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: N.bg,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: context.margin + 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const NoirMark(size: 84),
+                  const SizedBox(height: 20),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: 'NOIR',
+                          style: TextStyle(
+                            fontSize: 34,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 4,
+                            color: N.text,
+                          ),
+                        ),
+                        const TextSpan(
+                          text: '.',
+                          style: TextStyle(
+                            fontSize: 34,
+                            fontWeight: FontWeight.w800,
+                            color: N.red,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  Text(
+                    'Adults only',
+                    style: N.title.copyWith(fontSize: 28),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'By continuing you confirm you are 18 or older.',
+                    style: N.body.copyWith(fontSize: 17),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 32),
+                  NoirButton(
+                    label: 'I am 18+ — Enter',
+                    expand: true,
+                    onPressed: Store.instance.setAge,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -52,24 +139,84 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  AppTab _tab = AppTab.home;
-  static const _pages = [HomePage(), SearchPage(), ReelsPage(), LibraryHubPage(), SettingsView()];
+  NoirTab _tab = NoirTab.home;
+  bool _minimized = false;
+
+  static const _pages = <Widget>[
+    HomePage(),
+    SearchPage(),
+    LibraryPage(),
+    SettingsPage(),
+  ];
+
+  void _select(NoirTab t) {
+    if (t == _tab) return;
+    setState(() {
+      _tab = t;
+      _minimized = false;
+    });
+  }
+
+  /// Scrolling a feed down shrinks the dock; scrolling up (or reaching the
+  /// top) brings it back.
+  bool _onScroll(UserScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical) return false;
+    final down = n.direction == ScrollDirection.reverse && n.metrics.pixels > 60;
+    final up = n.direction == ScrollDirection.forward || n.metrics.pixels <= 0;
+    if (down && !_minimized) {
+      setState(() => _minimized = true);
+    } else if (up && _minimized) {
+      setState(() => _minimized = false);
+    }
+    return false;
+  }
 
   @override
   Widget build(BuildContext context) {
-    // Keep palette in sync with the resolved theme brightness.
-    AppColors.palette =
-        Theme.of(context).brightness == Brightness.dark ? Palette.dark : Palette.light;
+    // The keyboard covers the dock, as in system apps.
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final index = _tab.index;
     return Scaffold(
-      backgroundColor: AppColors.background,
-      body: Stack(children: [
-        IndexedStack(index: _tab.index, children: _pages),
-        const MiniPlayerOverlay(),
-        Positioned(
-          left: 0, right: 0, bottom: 0,
-          child: AppBottomBar(tab: _tab, onChanged: (t) => setState(() => _tab = t)),
-        ),
-      ]),
+      backgroundColor: N.bg,
+      body: Stack(
+        children: [
+          NotificationListener<UserScrollNotification>(
+            onNotification: _onScroll,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Pages stay alive (scroll position, loaded feeds) and
+                // cross-fade instead of popping.
+                for (var i = 0; i < _pages.length; i++)
+                  IgnorePointer(
+                    ignoring: i != index,
+                    child: TickerMode(
+                      enabled: i == index,
+                      child: AnimatedOpacity(
+                        opacity: i == index ? 1 : 0,
+                        duration: reduce ? Duration.zero : Motion.fade,
+                        curve: Motion.curve,
+                        child: _pages[i],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (!keyboard)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: NoirDock(
+                selected: _tab,
+                minimized: _minimized,
+                onSelect: _select,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

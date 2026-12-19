@@ -1,0 +1,455 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:isolate';
+
+import 'package:html/dom.dart';
+import 'package:html/parser.dart' as hp;
+
+import 'cache.dart';
+import 'models.dart';
+import 'net.dart';
+import 'sources.dart';
+
+/// HTML parsing is CPU heavy (a search page can be 1 MB of markup). It runs
+/// on a short-lived isolate so scrolling and animations never stall.
+Future<List<VideoItem>> _parseAsync(String body, String pageUrl, String query) =>
+    Isolate.run(() => _Parser.parse(body, pageUrl, query));
+
+/// A result is shown ONLY if it has a real thumbnail AND a real duration —
+/// anything without minutes is dropped, which also kills language links,
+/// nav, footer and category cards.
+abstract final class _Parser {
+
+  static const _noResult = [
+    'no results found',
+    'no result found',
+    '0 results',
+    'nothing found',
+    'no videos found',
+    'no video found',
+    'aucun résultat',
+    'sin resultados',
+    'keine ergebnisse',
+    'nenhum resultado',
+    'nessun risultato',
+    'geen resultaten',
+    'ничего не найдено',
+    'لا توجد نتائج',
+  ];
+  static const _junkTitle = [
+    'change to',
+    'change language',
+    'select language',
+    'language:',
+    'sign in',
+    'log in',
+    'sign up',
+    'register',
+    'home',
+    'categories',
+    'category',
+    'tags',
+    'models',
+    'channels',
+    'pornstars',
+    'community',
+    'upload',
+    'premium',
+    'live cams',
+    'webcams',
+    'dating',
+    'games',
+    'recommended',
+    'related videos',
+    'trending',
+    'popular',
+    'random',
+    'suggested',
+    'you may also like',
+    'more videos',
+    'next page',
+    'previous',
+    'cookie',
+    'privacy',
+    'terms',
+    'dmca',
+    'contact',
+  ];
+  static const _junkPath = [
+    '/tag/',
+    '/tags/',
+    '/category/',
+    '/categories/',
+    '/model/',
+    '/models/',
+    '/channel/',
+    '/channels/',
+    '/pornstar',
+    '/playlist',
+    '/user/',
+    '/users/',
+    '/profile',
+    '/login',
+    '/signup',
+    '/register',
+    '/language',
+    '/lang/',
+    '/change-language',
+    '/live',
+    '/cams',
+    '/dating',
+    '/games',
+    '/premium',
+    '/upload',
+    '/community',
+    '/forum',
+    '/search',
+    '/sitemap',
+  ];
+  static const _stop = {
+    'the',
+    'a',
+    'an',
+    'of',
+    'to',
+    'in',
+    'on',
+    'and',
+    'or',
+    'with',
+    'for',
+  };
+
+  static int _score(String title, String url, String query) {
+    final t = title.toLowerCase(), q = query.trim().toLowerCase();
+    if (q.isEmpty) return 1;
+    if (t == q) return 1000;
+    if (t.contains(q)) return 900;
+    final words = q.split(RegExp(r'\s+')).where((w) => w.length > 1).toList();
+    if (words.isEmpty) return 1;
+    final hits = words
+        .where((w) => t.contains(w) || url.toLowerCase().contains(w))
+        .length;
+    if (hits == words.length) return 600 + hits;
+    if (hits > 0) return 100 + hits * 10;
+    return 0;
+  }
+
+  static bool _relevant(String title, String url, String query) {
+    final words = query
+        .toLowerCase()
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((w) => w.length > 2 && !_stop.contains(w))
+        .toList();
+    if (words.isEmpty) return true;
+    final hay = '${title.toLowerCase()} ${url.toLowerCase()}';
+    bool hit(String w) =>
+        hay.contains(w) ||
+        (w == 'feet' && hay.contains('foot')) ||
+        (w == 'foot' && hay.contains('feet'));
+    return words.any(hit);
+  }
+
+  static bool _junk(String title, String url) {
+    final t = title.toLowerCase().trim();
+    if (t.length < 4) return true;
+    if (_junkTitle.any(
+      (j) => t == j || t.startsWith('$j ') || t.startsWith('$j:'),
+    )) return true;
+    final u = url.toLowerCase();
+    if (_junkPath.any(u.contains)) return true;
+    if (u.contains('lang=') || u.contains('/xx/') || u.endsWith('/xx'))
+      return true;
+    return false;
+  }
+
+  static String _thumb(Element img, String pageUrl) {
+    for (final attr in [
+      'data-src',
+      'data-original',
+      'data-thumb',
+      'data-lazy-src',
+      'src',
+    ]) {
+      var v = (img.attributes[attr] ?? '').trim();
+      if (v.isEmpty || v.startsWith('data:')) continue;
+      if (v.startsWith('//')) v = 'https:$v';
+      if (v.startsWith('/')) {
+        try {
+          v = Uri.parse(pageUrl).resolve(v).toString();
+        } catch (_) {
+          continue;
+        }
+      }
+      final l = v.toLowerCase();
+      if (!l.startsWith('http')) continue;
+      if (l.contains('blank') ||
+          l.contains('placeholder') ||
+          l.contains('logo') ||
+          l.contains('avatar') ||
+          l.contains('1x1') ||
+          l.endsWith('.svg')) {
+        continue;
+      }
+      return v;
+    }
+    return '';
+  }
+
+  /// Duration from the card itself: anchor text, then ancestors,
+  /// but never a huge container (that would borrow a neighbour's time).
+  /// Formats: "12:46", "1:02:03", "12min", "12 min", "1h 5m".
+  static int _cardDuration(Element a) {
+    Element? el = a;
+    for (var i = 0; i < 5 && el != null; i++) {
+      final text = el.text.replaceAll(RegExp(r'\s+'), ' ');
+      if (text.length <= 700) {
+        final s = parseDuration(text);
+        if (s >= 30) return s;
+      }
+      el = el.parent;
+    }
+    return 0;
+  }
+
+  /// Title: anchor title / img alt first; some tubes (xnxx, redtube) put
+  /// the title in a sibling link inside the same card.
+  static String _cardTitle(Element a, Element img) {
+    var title = (a.attributes['title'] ?? img.attributes['alt'] ?? '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    if (title.length >= 4) return title;
+    Element? el = a.parent;
+    for (var i = 0; i < 4 && el != null; i++) {
+      final text = el.text.replaceAll(RegExp(r'\s+'), ' ');
+      if (text.length <= 700) {
+        for (final link in el.querySelectorAll('a[href]')) {
+          final lt = (link.attributes['title'] ?? link.text)
+              .trim()
+              .replaceAll(RegExp(r'\s+'), ' ');
+          if (lt.length > title.length) title = lt;
+        }
+        if (title.length >= 4) return title;
+      }
+      el = el.parent;
+    }
+    return title;
+  }
+
+  static List<VideoItem> parse(String body, String pageUrl, String query) {
+    final low = body.toLowerCase();
+    for (final p in _noResult) {
+      if (low.contains(p)) return const [];
+    }
+    if (body.trimLeft().startsWith('{'))
+      return _parseJson(body, pageUrl, query);
+    final doc = hp.parse(body);
+    final out = <VideoItem>[];
+    final seen = <String>{};
+    for (final a in doc.querySelectorAll('a[href]')) {
+      final href = a.attributes['href'] ?? '';
+      if (href.isEmpty || href.startsWith('#') || href.startsWith('javascript'))
+        continue;
+      final img = a.querySelector('img');
+      if (img == null) continue;
+      final thumb = _thumb(img, pageUrl);
+      if (thumb.isEmpty) continue; // no thumbnail -> not a video card
+      final seconds = _cardDuration(a);
+      if (seconds < 30) continue; // no minutes -> drop
+      var title = _cardTitle(a, img);
+      title = title
+          .replaceAll(RegExp(r'\b\d{1,2}:[0-5]\d(?::[0-5]\d)?\b'), '')
+          .trim();
+      String url;
+      try {
+        url = Uri.parse(pageUrl).resolve(href).toString();
+      } catch (_) {
+        continue;
+      }
+      if (_junk(title, url) || !_relevant(title, url, query)) continue;
+      final item = VideoItem(
+        title: title,
+        url: url,
+        thumb: thumb,
+        seconds: seconds,
+        referer: pageUrl,
+        score: _score(title, url, query),
+      );
+      if (seen.add(item.key)) out.add(item);
+      if (out.length >= 40) break;
+    }
+    return out;
+  }
+
+  static List<VideoItem> _parseJson(String body, String pageUrl, String query) {
+    try {
+      final j = jsonDecode(body);
+      final list = (j['videos'] ?? j['results'] ?? []) as List;
+      final out = <VideoItem>[];
+      for (final v in list) {
+        if (v is! Map) continue;
+        final title = (v['title'] ?? '').toString().trim();
+        final url = (v['url'] ?? v['link'] ?? '').toString();
+        final thumb =
+            (v['default_thumb']?['src'] ?? v['thumb'] ?? v['thumbnail'] ?? '')
+                .toString();
+        final seconds = parseDuration(
+          (v['length_min'] ?? v['duration'] ?? v['length'] ?? '').toString(),
+        );
+        if (title.isEmpty || url.isEmpty || thumb.isEmpty || seconds < 30)
+          continue;
+        if (_junk(title, url) || !_relevant(title, url, query)) continue;
+        out.add(
+          VideoItem(
+            title: title,
+            url: url,
+            thumb: thumb,
+            seconds: seconds,
+            referer: pageUrl,
+            score: _score(title, url, query),
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+}
+
+class _Entry {
+  _Entry(this.items, this.at);
+  final List<VideoItem> items;
+  final DateTime at;
+  bool get fresh => DateTime.now().difference(at) < Search.ttl;
+}
+
+/// Aggregated search.
+///
+/// - All sources run concurrently (network gate caps sockets), results
+///   stream in as each source finishes, throttled so the UI rebuilds only
+///   a few times a second.
+/// - Results are cached in memory (LRU, 10 queries) and on disk (last 24
+///   searches, stale-while-revalidate) so Home opens instantly.
+/// - One generation counter per channel (Home, Search tab), so one
+///   screen's new query never cancels the other screen's load.
+class Search {
+  static final Search instance = Search._();
+  Search._();
+  static const ttl = Duration(minutes: 15);
+  static const _memEntries = 10;
+  static const _maxResults = 240;
+
+  final List<SourceDef> sources = buildSources();
+  final LinkedHashMap<String, _Entry> _mem = LinkedHashMap();
+  final Map<String, int> _gens = {};
+  bool _stale(String ch, int gen) => _gens[ch] != gen;
+
+  Future<List<VideoItem>> _fetch(
+      SourceDef s, String query, String ch, int gen) async {
+    for (final url in s.urlsFor(query)) {
+      if (_stale(ch, gen)) return const [];
+      final r = await get(
+        url,
+        referer: url,
+        timeout: Duration(seconds: s.primary ? 8 : 5),
+        cancelled: () => _stale(ch, gen),
+      );
+      if (r == null || _stale(ch, gen)) continue;
+      List<VideoItem> items;
+      try {
+        items = await _parseAsync(r.body, url, query);
+      } catch (_) {
+        continue;
+      }
+      if (items.isNotEmpty) return items;
+      if (s.primary) break;
+    }
+    return const [];
+  }
+
+  void _remember(String key, List<VideoItem> items) {
+    _mem.remove(key);
+    _mem[key] = _Entry(items, DateTime.now());
+    while (_mem.length > _memEntries) {
+      _mem.remove(_mem.keys.first);
+    }
+  }
+
+  Stream<List<VideoItem>> stream(String query,
+      {String channel = 'search'}) async* {
+    final gen = _gens[channel] = (_gens[channel] ?? 0) + 1;
+    final key = query.trim().toLowerCase();
+
+    // 1) Memory, then disk. Fresh -> done. Stale -> show it, then refresh.
+    var shown = false;
+    var cached = _mem[key];
+    if (cached != null) {
+      _mem.remove(key);
+      _mem[key] = cached; // mark as recently used
+    } else {
+      final d = await DiskCache.read(key);
+      if (_stale(channel, gen)) return;
+      if (d != null) {
+        cached = _Entry(d.items, d.at);
+        _remember(key, d.items);
+        _mem[key] = cached;
+      }
+    }
+    if (cached != null) {
+      yield cached.items;
+      shown = true;
+      if (cached.fresh) return;
+    }
+
+    // 2) Network: every source at once, gate-limited, progressive.
+    final byUrl = <String, VideoItem>{};
+    List<VideoItem> snapshot() {
+      // Same title+duration from different sources: keep the best score.
+      final byTitle = <String, VideoItem>{};
+      for (final v in byUrl.values) {
+        final k = '${v.titleKey}|${v.seconds ~/ 30}';
+        final old = byTitle[k];
+        if (old == null || v.score > old.score) byTitle[k] = v;
+      }
+      final list = byTitle.values.toList()
+        ..sort((a, b) => b.score.compareTo(a.score));
+      return list.length > _maxResults ? list.sublist(0, _maxResults) : list;
+    }
+
+    final clock = Stopwatch()..start();
+    var lastYield = -1000;
+    var changed = false;
+    await for (final list in Stream.fromFutures(
+        sources.map((s) => _fetch(s, query, channel, gen)))) {
+      if (_stale(channel, gen)) return;
+      for (final v in list) {
+        if (byUrl.putIfAbsent(v.key, () => v) == v) changed = true;
+      }
+      final now = clock.elapsedMilliseconds;
+      if (changed && now - lastYield >= 300) {
+        lastYield = now;
+        changed = false;
+        shown = true;
+        yield snapshot();
+      }
+      if (byUrl.length >= _maxResults) break;
+    }
+    if (_stale(channel, gen)) return;
+    final fin = snapshot();
+    if (fin.isNotEmpty) {
+      _remember(key, fin);
+      unawaited(DiskCache.write(key, fin));
+      yield fin;
+    } else if (!shown) {
+      yield const [];
+    }
+  }
+
+  Future<void> clearCache() async {
+    _mem.clear();
+    await DiskCache.clear();
+  }
+}

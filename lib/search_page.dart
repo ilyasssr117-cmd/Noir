@@ -1,13 +1,15 @@
 import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'app_theme.dart';
-import 'models/video_item.dart';
-import 'services/search_service.dart';
-import 'services/storage_service.dart';
-import 'creator_page.dart';
-import 'widgets/state_views.dart';
-import 'widgets/video_grid.dart';
+
+import 'buttons.dart';
+import 'models.dart';
+import 'search.dart';
+import 'store.dart';
+import 'theme.dart';
+import 'touch.dart';
+import 'widgets.dart';
 
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key});
@@ -16,99 +18,311 @@ class SearchPage extends StatefulWidget {
 }
 
 class _SearchPageState extends State<SearchPage> {
+  static const _minLength = 3;
+
   final _ctrl = TextEditingController();
+  final _node = FocusNode();
   List<VideoItem> _videos = [];
   bool _loading = false, _searched = false;
   StreamSubscription<List<VideoItem>>? _sub;
   Timer? _debounce;
 
+  @override
+  void initState() {
+    super.initState();
+    _ctrl.addListener(() => setState(() {}));
+    _node.addListener(() => setState(() {}));
+  }
+
   void _search(String q) {
     q = q.trim();
-    if (q.isEmpty) return;
-    StorageService.instance.addSearch(q);
-    setState(() { _loading = true; _searched = true; _videos = []; });
+    if (q.length < _minLength) return;
+    Store.instance.addSearch(q);
     _sub?.cancel();
-    _sub = SearchService.instance.searchStream(q).listen((list) {
-      if (!mounted) return;
-      setState(() { _videos = list; _loading = false; });
-    }, onDone: () { if (mounted) setState(() => _loading = false); });
+    setState(() {
+      _loading = true;
+      _searched = true;
+      _videos = [];
+    });
+    _sub = Search.instance.stream(q).listen(
+      (list) {
+        if (mounted) {
+          setState(() {
+            _videos = list;
+            _loading = false;
+          });
+        }
+      },
+      onDone: () {
+        if (mounted) setState(() => _loading = false);
+      },
+    );
+  }
+
+  void _onChanged(String v) {
+    _debounce?.cancel();
+    if (v.trim().isEmpty) {
+      _sub?.cancel();
+      setState(() {
+        _searched = false;
+        _loading = false;
+        _videos = [];
+      });
+      return;
+    }
+    if (v.trim().length >= _minLength) {
+      _debounce = Timer(const Duration(milliseconds: 700), () => _search(v));
+    }
+  }
+
+  void _clearField() {
+    _debounce?.cancel();
+    _sub?.cancel();
+    _ctrl.clear();
+    setState(() {
+      _searched = false;
+      _loading = false;
+      _videos = [];
+    });
+  }
+
+  void _cancel() {
+    _clearField();
+    _node.unfocus();
+  }
+
+  void _use(String term) {
+    _ctrl.text = term;
+    _ctrl.selection = TextSelection.collapsed(offset: term.length);
+    _node.unfocus();
+    _search(term);
   }
 
   @override
-  void dispose() { _sub?.cancel(); _debounce?.cancel(); _ctrl.dispose(); super.dispose(); }
+  void dispose() {
+    _sub?.cancel();
+    _debounce?.cancel();
+    _ctrl.dispose();
+    _node.dispose();
+    super.dispose();
+  }
+
+  Widget _field() {
+    final focused = _node.hasFocus;
+    return Row(
+      children: [
+        Expanded(
+          child: AnimatedContainer(
+            duration: Motion.normal,
+            height: 44,
+            decoration: BoxDecoration(
+              color: N.fill,
+              borderRadius: BorderRadius.circular(N.rField),
+              border: Border.all(
+                color: focused ? N.red.withValues(alpha: 0.8) : N.line,
+                width: focused ? 1.2 : 0.5,
+              ),
+            ),
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  child: Icon(CupertinoIcons.search, size: 18, color: N.faint),
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: _ctrl,
+                    focusNode: _node,
+                    maxLines: 1,
+                    textInputAction: TextInputAction.search,
+                    keyboardAppearance:
+                        N.dark ? Brightness.dark : Brightness.light,
+                    cursorColor: N.red,
+                    onChanged: _onChanged,
+                    onSubmitted: _search,
+                    style: TextStyle(color: N.text, fontSize: 17),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      hintText: 'Search',
+                      hintStyle: TextStyle(color: N.faint, fontSize: 17),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                    ),
+                  ),
+                ),
+                AnimatedSwitcher(
+                  duration: Motion.quick,
+                  child: _ctrl.text.isEmpty
+                      ? const SizedBox(width: 11)
+                      : Pressable(
+                          key: const ValueKey('clear'),
+                          semanticLabel: 'Clear text',
+                          haptic: Haptic.selection,
+                          onTap: _clearField,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 11),
+                            child: Icon(
+                              CupertinoIcons.xmark_circle_fill,
+                              size: 18,
+                              color: N.faint,
+                            ),
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: Motion.normal,
+          curve: Motion.curve,
+          child: focused || _ctrl.text.isNotEmpty
+              ? NoirButton(
+                  label: 'Cancel',
+                  style: NoirButtonStyle.tertiary,
+                  onPressed: _cancel,
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
+    );
+  }
+
+  Widget _row(String term, double m, {bool deletable = true}) {
+    return Padding(
+      padding: EdgeInsets.only(left: m, right: m - 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Pressable(
+              semanticLabel: term,
+              haptic: Haptic.selection,
+              pressedScale: 0.98,
+              onTap: () => _use(term),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Row(
+                  children: [
+                    Icon(CupertinoIcons.clock, size: 18, color: N.faint),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        term,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: N.label,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (deletable)
+            Pressable(
+              semanticLabel: 'Remove $term',
+              pressedScale: 0.85,
+              onTap: () => Store.instance.removeSearch(term),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Icon(CupertinoIcons.xmark, size: 16, color: N.faint),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final store = StorageService.instance;
-    return SafeArea(
-      bottom: false,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(context.hMargin, Gaps.lg, context.hMargin, Gaps.md),
-          child: Text('Search', style: AppText.display.copyWith(fontSize: 34)),
-        ),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: context.hMargin),
-          child: CupertinoSearchTextField(
-            controller: _ctrl,
-            style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
-            placeholder: 'Search videos',
-            placeholderStyle: TextStyle(color: AppColors.textTertiary, fontSize: 16),
-            backgroundColor: AppColors.surfaceHigh,
-            onSubmitted: _search,
-            onChanged: (v) {
-              _debounce?.cancel();
-              if (v.trim().length >= 3) {
-                _debounce = Timer(const Duration(milliseconds: 700), () => _search(v));
-              }
-            },
+    final store = Store.instance;
+    final m = context.margin;
+    return CustomScrollView(
+      physics: scrollPhysics,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        navBar('Search'),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(m, 8, m, 8),
+            child: _field(),
           ),
         ),
-        const SizedBox(height: Gaps.sm),
-        if (_ctrl.text.trim().isNotEmpty)
-          Padding(padding: EdgeInsets.symmetric(horizontal: context.hMargin),
-            child: Align(alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                icon: const Icon(CupertinoIcons.person_crop_circle),
-                label: Text('Open creator page: ${_ctrl.text.trim()}'),
-                onPressed: () => Navigator.of(context).push(adaptivePageRoute(context,
-                    builder: (_) => CreatorPage(name: _ctrl.text.trim())))))),
-        const SizedBox(height: Gaps.md),
         if (!_searched)
-          Expanded(child: ListenableBuilder(
+          ListenableBuilder(
             listenable: store,
-            builder: (_, __) => store.searches.isEmpty
-                ? const EmptyView(icon: CupertinoIcons.search, title: 'Search NOIR',
-                    message: 'Exact titles come first.')
-                : ListView(
-                    physics: nativeScrollPhysics(context),
-                    padding: const EdgeInsets.only(bottom: 120),
-                    children: [
-                      Padding(
-                        padding: EdgeInsets.symmetric(horizontal: context.hMargin),
-                        child: Row(children: [
-                          Text('Recent', style: AppText.headline),
-                          const Spacer(),
-                          TextButton(onPressed: store.clearSearches, child: const Text('Clear')),
-                        ]),
-                      ),
-                      for (final s in store.searches)
-                        ListTile(
-                          leading: Icon(CupertinoIcons.clock, color: AppColors.textTertiary),
-                          title: Text(s, style: AppText.label),
-                          onTap: () { _ctrl.text = s; _search(s); },
-                        ),
-                    ],
+            builder: (_, __) {
+              final typed = _ctrl.text.trim().toLowerCase();
+              final items = typed.isEmpty
+                  ? store.searches
+                  : store.searches
+                      .where((s) =>
+                          s.toLowerCase().startsWith(typed) &&
+                          s.toLowerCase() != typed)
+                      .take(5)
+                      .toList();
+              if (typed.isEmpty && items.isEmpty) {
+                return const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Empty(
+                    icon: CupertinoIcons.search,
+                    title: 'Search NOIR',
+                    hint: 'Results appear as you type.',
                   ),
-          ))
+                );
+              }
+              return SliverPadding(
+                padding: EdgeInsets.only(bottom: context.dockInset),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate([
+                    if (typed.isEmpty)
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(m, 8, m - 12, 0),
+                        child: Row(
+                          children: [
+                            Text('Recent', style: N.head),
+                            const Spacer(),
+                            NoirButton(
+                              label: 'Clear',
+                              style: NoirButtonStyle.tertiary,
+                              onPressed: store.clearSearches,
+                            ),
+                          ],
+                        ),
+                      ),
+                    for (final s in items) _row(s, m),
+                    if (typed.isNotEmpty && typed.length < _minLength)
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(m, 16, m, 0),
+                        child: Text(
+                          'Type at least three letters to search.',
+                          style: N.caption,
+                        ),
+                      ),
+                  ]),
+                ),
+              );
+            },
+          )
         else if (_loading && _videos.isEmpty)
-          const Expanded(child: SkeletonGrid())
+          const SliverSkeletonGrid()
         else if (_videos.isEmpty)
-          const Expanded(child: EmptyView(icon: CupertinoIcons.search, title: 'Nothing found',
-              message: 'Try different words.'))
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Empty(
+              icon: CupertinoIcons.search,
+              title: 'No Results',
+              hint: 'Try a different word or a shorter search.',
+              action: 'Clear Search',
+              onAction: _cancel,
+            ),
+          )
         else
-          Expanded(child: VideoGrid(videos: _videos)),
-      ]),
+          SliverVideoGrid(videos: _videos, top: 8),
+      ],
     );
   }
 }
