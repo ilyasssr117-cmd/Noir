@@ -50,7 +50,7 @@ class SettingsPage extends StatelessWidget {
         child: CustomScrollView(
           physics: scrollPhysics,
           slivers: [
-            navBar('Settings', grouped: true),
+            navBar(context, 'Settings', grouped: true),
             SliverPadding(
               padding: EdgeInsets.fromLTRB(m, 8, m, context.dockInset),
               sliver: SliverList(
@@ -59,6 +59,7 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.circle_lefthalf_fill,
                       title: 'Appearance',
+                      subtitle: 'System, Dark or Light',
                       value: _cap(store.themeMode),
                       onTap: () async {
                         final v = await showPicker<String>(
@@ -79,8 +80,11 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.play_fill,
                       title: 'Autoplay',
+                      subtitle: 'Start playing when a video opens',
                       onTap: () => store.setAutoplay(!store.autoplay),
                       trailing: CupertinoSwitch(
+                        activeTrackColor: N.red,
+                        inactiveTrackColor: N.surface2,
                         value: store.autoplay,
                         onChanged: (v) {
                           Haptics.play(Haptic.selection);
@@ -91,8 +95,11 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.forward_end_fill,
                       title: 'Autoplay Next',
+                      subtitle: 'Continue with the next video',
                       onTap: () => store.setAutoplayNext(!store.autoplayNext),
                       trailing: CupertinoSwitch(
+                        activeTrackColor: N.red,
+                        inactiveTrackColor: N.surface2,
                         value: store.autoplayNext,
                         onChanged: (v) {
                           Haptics.play(Haptic.selection);
@@ -103,6 +110,7 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.slider_horizontal_3,
                       title: 'Quality',
+                      subtitle: 'Preferred stream quality',
                       value: _cap(store.quality),
                       onTap: () async {
                         final v = await showPicker<String>(
@@ -121,6 +129,7 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.speedometer,
                       title: 'Speed',
+                      subtitle: 'Default playback speed',
                       value: '${store.speed}x',
                       onTap: () async {
                         final v = await showPicker<double>(
@@ -142,8 +151,11 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.waveform,
                       title: 'Haptics',
+                      subtitle: 'Vibrate on taps and long-press',
                       onTap: () => store.setHaptics(!store.haptics),
                       trailing: CupertinoSwitch(
+                        activeTrackColor: N.red,
+                        inactiveTrackColor: N.surface2,
                         value: store.haptics,
                         onChanged: (v) {
                           store.setHaptics(v);
@@ -156,7 +168,15 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.trash,
                       title: 'Clear Cache',
+                      subtitle: 'Images and saved lists',
                       destructive: true,
+                      trailing: FutureBuilder<int>(
+                        future: cacheSizeBytes(),
+                        builder: (_, snap) => Text(
+                          snap.hasData ? formatCacheSize(snap.data!) : '',
+                          style: TextStyle(fontSize: 15, color: N.sub),
+                        ),
+                      ),
                       onTap: () async {
                         PaintingBinding.instance.imageCache.clear();
                         PaintingBinding.instance.imageCache.clearLiveImages();
@@ -172,6 +192,7 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.search,
                       title: 'Clear Search History',
+                      subtitle: 'Recent searches on this device',
                       destructive: true,
                       value: '${store.searches.length}',
                       onTap: () => _confirm(
@@ -183,6 +204,7 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.clock,
                       title: 'Clear Watch History',
+                      subtitle: 'Videos you opened',
                       destructive: true,
                       value: '${store.history.length}',
                       onTap: () => _confirm(
@@ -194,6 +216,7 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.heart,
                       title: 'Clear Favorites',
+                      subtitle: 'Saved favorite videos',
                       destructive: true,
                       value: '${store.favorites.length}',
                       onTap: () => _confirm(
@@ -205,8 +228,9 @@ class SettingsPage extends StatelessWidget {
                   ]),
                   const SizedBox(height: 4),
                   const Center(child: Wordmark(mark: 28)),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Center(child: Text('Version 1.0.0', style: N.caption)),
+                  const SizedBox(height: 16),
                 ]),
               ),
             ),
@@ -270,6 +294,7 @@ class _Row extends StatelessWidget {
   const _Row({
     required this.icon,
     required this.title,
+    this.subtitle,
     this.value,
     this.trailing,
     this.onTap,
@@ -278,6 +303,7 @@ class _Row extends StatelessWidget {
 
   final IconData icon;
   final String title;
+  final String? subtitle;
   final String? value;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -294,20 +320,20 @@ class _Row extends StatelessWidget {
       haptic: Haptic.selection,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         child: Row(
           children: [
             Container(
-              width: 30,
-              height: 30,
+              width: 29,
+              height: 29,
               decoration: BoxDecoration(
-                color: N.fill,
+                color: N.red.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(
                 icon,
                 size: 17,
-                color: destructive ? N.red : N.text,
+                color: N.red,
               ),
             ),
             const SizedBox(width: 12),
@@ -315,12 +341,16 @@ class _Row extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: N.label.copyWith(fontSize: 16)),
+                  Text(title, style: N.label),
+                  if (subtitle != null)
+                    Text(subtitle!,
+                        style: N.caption, maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
                 ],
               ),
             ),
             if (value != null) ...[
-              Text(value!, style: TextStyle(fontSize: 16, color: N.sub)),
+              Text(value!, style: TextStyle(fontSize: 15, color: N.sub)),
               const SizedBox(width: 6),
             ],
             if (trailing != null)

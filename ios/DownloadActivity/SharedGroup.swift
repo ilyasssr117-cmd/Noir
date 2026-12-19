@@ -1,10 +1,10 @@
 import Foundation
 
 /// Finds the App Group that this install was really signed with.
-/// Sideloading tools often rename `group.com.tv.watchTube`, so instead of
+/// Sideloading tools often rename `group.com.noir.app`, so instead of
 /// hard-coding it we read the groups from the embedded provisioning profile.
 enum SharedGroup {
-  static let defaultId = "group.com.tv.watchTube"
+  static let defaultId = "group.com.noir.app"
 
   /// `appBundleURL` is the main app's `.app` folder (the widget passes its
   /// host app, not its own `.appex`).

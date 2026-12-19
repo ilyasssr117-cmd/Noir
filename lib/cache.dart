@@ -22,6 +22,30 @@ class NoirImageCache extends CacheManager with ImageCacheManager {
 
 /// Search results kept on disk so Home opens instantly with last time's
 /// videos while fresh ones load (stale-while-revalidate).
+/// Total bytes under the app cache directory (thumbnails + search
+/// cache), for the Settings storage row. Bounded walk.
+Future<int> cacheSizeBytes() async {
+  try {
+    final base = await getApplicationCacheDirectory();
+    var total = 0, seen = 0;
+    await for (final e in base.list(recursive: true, followLinks: false)) {
+      if (e is File) {
+        total += await e.length();
+        if (++seen > 2000) break;
+      }
+    }
+    return total;
+  } catch (_) {
+    return 0;
+  }
+}
+
+String formatCacheSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
 abstract final class DiskCache {
   static Directory? _dir;
   static const _maxFiles = 24;

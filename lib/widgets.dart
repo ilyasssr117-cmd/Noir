@@ -108,7 +108,8 @@ class VideoThumb extends StatelessWidget {
   Widget build(BuildContext context) {
     return CachedNetworkImage(
       imageUrl: video.thumb,
-      httpHeaders: headers(video.referer.isEmpty ? video.url : video.referer),
+      httpHeaders: headers(video.referer.isEmpty ? video.url : video.referer,
+          forUrl: video.thumb),
       fit: BoxFit.cover,
       cacheManager: NoirImageCache.instance,
       // Decode at display size (RAM) and store a resized copy (disk).
@@ -247,10 +248,10 @@ class DurationBadge extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
         decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.6),
-          borderRadius: BorderRadius.circular(5),
+          color: Colors.black.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(999),
         ),
         child: Text(
           text,
@@ -356,8 +357,14 @@ class VideoCard extends StatelessWidget {
                               if (store.haptics) HapticFeedback.lightImpact();
                               store.toggleFav(video);
                             },
-                            child: Padding(
-                              padding: const EdgeInsets.all(13),
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              margin: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.38),
+                                shape: BoxShape.circle,
+                              ),
                               child: Icon(
                                 fav
                                     ? CupertinoIcons.heart_fill
@@ -662,6 +669,184 @@ class _SkeletonState extends State<SliverSkeletonGrid>
               _bar(0.92),
               const SizedBox(height: 7),
               _bar(0.55),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Featured hero, NOIR's take on the reference layout: large artwork,
+/// gradient scrim, brand pill, overline, title, real duration metadata,
+/// red Play + glass Details. Details opens a real sheet (favorite/play).
+class FeaturedHero extends StatelessWidget {
+  const FeaturedHero({
+    super.key,
+    required this.video,
+    required this.category,
+    required this.related,
+  });
+  final VideoItem video;
+  final String category;
+  final List<VideoItem> related;
+
+  void _play(BuildContext context) => Navigator.of(context).push(
+        pageRoute(context, (_) => WatchPage(video: video, related: related)),
+      );
+
+  void _details(BuildContext context) {
+    final store = Store.instance;
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (c) => CupertinoActionSheet(
+        title: Text(video.title),
+        message: Text('$category · ${video.duration}'),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(c);
+              _play(context);
+            },
+            child: const Text('Play'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              store.toggleFav(video);
+              Navigator.pop(c);
+            },
+            child: Text(store.isFav(video)
+                ? 'Remove from Favorites'
+                : 'Add to Favorites'),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(c),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.margin;
+    final w = MediaQuery.sizeOf(context).width - m * 2;
+    final h = (w * 1.08).clamp(340.0, 470.0);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(m, 6, m, 4),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: SizedBox(
+          height: h,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              VideoThumb(video: video, memWidth: 900),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0x33000000),
+                      Color(0x00000000),
+                      Color(0xB3000000),
+                      Color(0xF2000000),
+                    ],
+                    stops: [0, 0.35, 0.72, 1],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 14,
+                top: 14,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.42),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      width: 0.5,
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(CupertinoIcons.play_fill, size: 12, color: N.red),
+                      SizedBox(width: 7),
+                      Text(
+                        'NOIR',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 2.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 18,
+                right: 18,
+                bottom: 18,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('●  FEATURED · ${category.toUpperCase()}',
+                        style: N.overline),
+                    const SizedBox(height: 8),
+                    Text(
+                      video.title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 25,
+                        height: 1.12,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${video.duration}  ·  Video',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: NoirButton(
+                            label: 'Play',
+                            icon: CupertinoIcons.play_fill,
+                            onPressed: () => _play(context),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: NoirButton(
+                            label: 'Details',
+                            icon: CupertinoIcons.info_circle,
+                            style: NoirButtonStyle.secondary,
+                            onPressed: () => _details(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

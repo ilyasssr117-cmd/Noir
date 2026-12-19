@@ -161,4 +161,27 @@ void main() {
     expect(node.value, '1:05 of 10:00');
     handle.dispose();
   });
+
+  testWidgets('scrub release: no snap-back on stale position', (tester) async {
+    Duration? sought;
+    await tester.pumpWidget(_host(_bar(onSeek: (d) => sought = d)));
+    // Drag to 75% (300pt of 400) and release: seek once to 7:30.
+    final gesture = await tester.startGesture(_trackAt(tester, 100));
+    await gesture.moveTo(_trackAt(tester, 300));
+    await tester.pump();
+    expect(find.text('7:30'), findsWidgets);
+    await gesture.up();
+    await tester.pump();
+    expect(sought, const Duration(seconds: 450));
+    // Platform still reports the pre-seek position: bar must stay.
+    await tester.pumpWidget(_host(_bar(onSeek: (d) => sought = d)));
+    await tester.pump();
+    expect(find.text('7:30'), findsWidgets);
+    expect(find.text('1:05'), findsNothing);
+    // Player confirms near target: pending clears, position rules.
+    await tester.pumpWidget(_host(
+        _bar(position: const Duration(seconds: 451), onSeek: (_) {})));
+    await tester.pump();
+    expect(find.text('7:31'), findsWidgets);
+  });
 }

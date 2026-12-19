@@ -1473,7 +1473,7 @@ final class NativeBridge: NSObject, AVPictureInPictureControllerDelegate, WKNavi
   // MARK: - Links from the home-screen widget
 
   func deliver(url: URL) {
-    guard url.scheme == "watchtube" else { return }
+    guard url.scheme == "noir" else { return }
     if dartReady {
       channel.invokeMethod("openUrl", arguments: url.absoluteString)
     } else {

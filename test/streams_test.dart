@@ -3,6 +3,7 @@ import 'package:noir/net.dart';
 import 'package:noir/streams.dart';
 
 void main() {
+  formatTests();
   group('extraction', () {
     test('escaped-slash JSON urls are found', () {
       const html =
@@ -95,6 +96,83 @@ void main() {
       expect(NetStats.probes, 1);
       await probe(url, 'https://example.com/');
       expect(NetStats.probes, 1, reason: 'cached probe must not re-request');
+    });
+  });
+}
+
+void formatTests() {
+  group('player headers (zload/watchporn)', () {
+    test('referer-host session cookies reach cross-host stream', () {
+      storeCookiesForTest(
+        'https://watchporn.to/video/123/',
+        '__ddg1_=a; Path=/, PHPSESSID=b; Path=/, kt_acctoken=c; Path=/',
+      );
+      final h = headers(
+        'https://watchporn.to/video/123/',
+        forUrl:
+            'https://srv47.zload.cc/remote_control.php?file=x_720.mp4',
+      );
+      expect(h['Referer'], 'https://watchporn.to/video/123/');
+      expect(h['Cookie'], contains('__ddg1_=a'));
+      expect(h['Cookie'], contains('PHPSESSID=b'));
+      expect(h['Cookie'], contains('kt_acctoken=c'));
+      expect(h['User-Agent'], contains('iPhone'));
+    });
+  });
+
+  group('format detection (stuck loading)', () {
+    test('progressive mp4 behind .php endpoint via magic bytes', () {
+      final head = [0, 0, 0, 24, ...'ftyp'.codeUnits, ...'isom'.codeUnits];
+      expect(
+        detectStreamFormat(
+          'https://srv47.zload.cc/remote_control.php?file=abc',
+          contentType: 'application/octet-stream',
+          head: head,
+        ),
+        StreamFormat.progressive,
+      );
+    });
+
+    test('php endpoint with video/mp4 content-type', () {
+      expect(
+        detectStreamFormat('https://x.example/get_file.php?id=1',
+            contentType: 'video/mp4'),
+        StreamFormat.progressive,
+      );
+    });
+
+    test('extension-less HLS via content-type and playlist head', () {
+      expect(
+        detectStreamFormat('https://x.example/list/enc1',
+            contentType: 'application/vnd.apple.mpegurl'),
+        StreamFormat.hls,
+      );
+      expect(
+        detectStreamFormat('https://x.example/list/enc1',
+            head: '#EXTM3U\n#EXT-X-VERSION:3'.codeUnits),
+        StreamFormat.hls,
+      );
+    });
+
+    test('disguised segment alone unknown; extensions as last hint', () {
+      expect(detectStreamFormat('https://x.example/seg.txt'),
+          StreamFormat.unknown);
+      expect(detectStreamFormat('https://x.example/seg.woff2'),
+          StreamFormat.unknown);
+      expect(detectStreamFormat('https://x.example/v_720.mp4?t=1'),
+          StreamFormat.progressive);
+      expect(detectStreamFormat('https://x.example/master.m3u8'),
+          StreamFormat.hls);
+    });
+
+    test('generic extract flags m3u8 hls and mp4 progressive', () {
+      const html = "<script>"
+          "video_alt_url = 'https://cdn.example.com/v/abc_720.mp4';"
+          'var h = "https://cdn.example.com/v/abc/master.m3u8";'
+          '</script>';
+      final c = Streams.extract(html, 'https://example.com/watch/1');
+      expect(c.firstWhere((e) => e.url.endsWith('.mp4')).progressive, isTrue);
+      expect(c.firstWhere((e) => e.url.endsWith('.m3u8')).hls, isTrue);
     });
   });
 }

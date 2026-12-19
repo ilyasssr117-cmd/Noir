@@ -71,6 +71,12 @@ class _NoirProgressBarState extends State<NoirProgressBar>
   /// the ticker and over incoming position updates.
   double? _dragFraction;
 
+  /// Seek target awaiting platform confirmation. Until the reported
+  /// position lands near it (or a timeout), stale pre-seek updates
+  /// must not move the bar: that was the snap-back-then-jump bug.
+  Duration? _pendingTarget;
+  DateTime? _pendingSince;
+
   bool get _known => widget.duration > Duration.zero;
   bool get _canSeek => _known && widget.onSeek != null;
   bool get _interpolating =>
@@ -93,6 +99,23 @@ class _NoirProgressBarState extends State<NoirProgressBar>
   @override
   void didUpdateWidget(NoirProgressBar old) {
     super.didUpdateWidget(old);
+    if (_pendingTarget != null) {
+      final confirmed =
+          (widget.position - _pendingTarget!).abs() <=
+              const Duration(milliseconds: 1500);
+      final expired = _pendingSince != null &&
+          DateTime.now().difference(_pendingSince!) >
+              const Duration(seconds: 5);
+      if (confirmed || expired) {
+        _pendingTarget = null;
+        _pendingSince = null;
+        _basePos = widget.position;
+        _baseElapsed = _elapsed;
+      }
+      // While pending, ignore stale positions entirely.
+      _syncTicker();
+      return;
+    }
     final jumped = (widget.position - _predicted()).abs() >
         const Duration(milliseconds: 700);
     if (jumped ||
@@ -144,6 +167,14 @@ class _NoirProgressBarState extends State<NoirProgressBar>
     if (_dragFraction != null) {
       return widget.duration * _dragFraction!;
     }
+    if (_pendingTarget != null) {
+      // Sit at the drop point (gliding forward if playing) until the
+      // player confirms; never snap back to the pre-seek position.
+      if (!widget.isPlaying || widget.isBuffering) return _pendingTarget!;
+      final dt = (_elapsed - _baseElapsed) * widget.playbackSpeed;
+      final pos = _pendingTarget! + dt;
+      return pos > widget.duration ? widget.duration : pos;
+    }
     return _interpolating ? _predicted() : widget.position;
   }
 
@@ -153,8 +184,10 @@ class _NoirProgressBarState extends State<NoirProgressBar>
   void _seekToFraction(double fraction) {
     if (!_canSeek) return;
     final target = widget.duration * fraction.clamp(0.0, 1.0);
-    // Rebase immediately so the bar sits at the target while the
-    // platform catches up, instead of snapping back.
+    // Rebase + mark pending so the bar sits at the target while the
+    // platform catches up, instead of snapping back on stale updates.
+    _pendingTarget = target;
+    _pendingSince = DateTime.now();
     _basePos = target;
     _baseElapsed = _elapsed;
     widget.onSeek!(target);

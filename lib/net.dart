@@ -41,6 +41,10 @@ void _captureCookies(String url, Map<String, String> respHeaders) {
   }
 }
 
+/// Test seam: seed the jar as if [url] had sent Set-Cookie.
+void storeCookiesForTest(String url, String setCookie) =>
+    _captureCookies(url, {'set-cookie': setCookie});
+
 String? cookieHeaderFor(String url) {
   final host = Uri.tryParse(url)?.host ?? '';
   if (host.isEmpty) return null;
@@ -59,7 +63,17 @@ String? cookieHeaderFor(String url) {
 /// Referer is ALWAYS sent. When [forUrl] is given, session cookies for
 /// that host ride along too (stream CDNs require them).
 Map<String, String> headers(String referer, {String? forUrl}) {
-  final cookie = forUrl == null ? null : cookieHeaderFor(forUrl);
+  // Session cookies live on the REFERER host (watchporn.to sets
+  // __ddg*/PHPSESSID/kt_acctoken) while the stream is served by a
+  // different CDN host (srv47.zload.cc). Looking cookies up only by
+  // the stream host sent the player request cookieless and AVPlayer
+  // stalled on 206s that never initialized. Merge both hosts' jars.
+  final jars = <String>{
+    if (forUrl != null && cookieHeaderFor(forUrl) != null)
+      cookieHeaderFor(forUrl)!,
+    if (cookieHeaderFor(referer) != null) cookieHeaderFor(referer)!,
+  };
+  final cookie = jars.isEmpty ? null : jars.join('; ');
   return {
     'User-Agent': kUA,
     'Referer': referer.isEmpty ? 'https://www.google.com/' : referer,
@@ -191,14 +205,18 @@ Future<http.Response?> postJson(
 
 /// Validate a stream URL without downloading it: HEAD first, then a
 /// 1-byte Range GET. Returns (ok, contentType, totalBytes).
-final Map<String, ({bool ok, String type, int bytes})> _probeCache = {};
-final Map<String, Future<({bool ok, String type, int bytes})>> _probeFlight =
-    {};
+typedef ProbeResult = ({bool ok, String type, int bytes, List<int> head});
+final Map<String, ProbeResult> _probeCache = {};
+final Map<String, Future<ProbeResult>> _probeFlight = {};
 
 /// Probe results are cached and in-flight probes deduped: the same
 /// stream URL is never re-requested by probing (Reqable showed the
 /// final URL hit 10+ times; probing + init + retries stacked up).
-Future<({bool ok, String type, int bytes})> probe(
+/// Retry after a real playback failure must not reuse probe verdicts
+/// from the failed attempt.
+void clearProbeCache() => _probeCache.clear();
+
+Future<ProbeResult> probe(
   String url,
   String referer,
 ) {
@@ -216,7 +234,7 @@ Future<({bool ok, String type, int bytes})> probe(
   });
 }
 
-Future<({bool ok, String type, int bytes})> _probe(
+Future<ProbeResult> _probe(
   String url,
   String referer,
 ) async {
@@ -229,11 +247,12 @@ Future<({bool ok, String type, int bytes})> _probe(
     _captureCookies(url, r.headers);
     final type = (r.headers['content-type'] ?? '').toLowerCase();
     final len = int.tryParse(r.headers['content-length'] ?? '') ?? 0;
-    if (r.statusCode >= 200 && r.statusCode < 400 && _isVideoType(type, url)) {
-      return (ok: true, type: type, bytes: len);
+    final clearType = type.contains('mpegurl') || type.startsWith('video/');
+    if (r.statusCode >= 200 && r.statusCode < 400 && clearType) {
+      return (ok: true, type: type, bytes: len, head: const <int>[]);
     }
     if (r.statusCode == 403 || r.statusCode == 404 || r.statusCode == 410) {
-      return (ok: false, type: type, bytes: 0);
+      return (ok: false, type: type, bytes: 0, head: const <int>[]);
     }
   } catch (_) {}
   try {
@@ -245,15 +264,24 @@ Future<({bool ok, String type, int bytes})> _probe(
     final range = r.headers['content-range'] ?? '';
     final m = RegExp(r'/(\d+)').firstMatch(range);
     if (m != null) total = int.parse(m.group(1)!);
-    await r.stream.drain<void>().timeout(
-          const Duration(seconds: 3),
-          onTimeout: () {},
-        );
-    final ok =
-        (r.statusCode == 200 || r.statusCode == 206) && _isVideoType(type, url);
-    return (ok: ok, type: type, bytes: total);
+    // Read only the first chunk (magic bytes for format detection),
+    // then CANCEL: drain() on a server that ignores Range keeps the
+    // connection downloading the whole file and the later cancel
+    // shows up as 'connection shut down' churn competing with the
+    // player's own requests on the same URL.
+    final head = <int>[];
+    final sub = r.stream.listen((chunk) {
+      if (head.length < 32) head.addAll(chunk.take(32 - head.length));
+    });
+    try {
+      await sub.asFuture<void>().timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    await sub.cancel();
+    final ok = (r.statusCode == 200 || r.statusCode == 206) &&
+        (_isVideoType(type, url) || _hasVideoMagic(head));
+    return (ok: ok, type: type, bytes: total, head: head);
   } catch (_) {
-    return (ok: false, type: '', bytes: 0);
+    return (ok: false, type: '', bytes: 0, head: const <int>[]);
   }
 }
 
@@ -269,4 +297,17 @@ bool _isVideoType(String type, String url) {
     return true;
   }
   return false;
+}
+
+/// Magic bytes: mp4/mov 'ftyp' box at offset 4, HLS '#EXTM3U', TS sync.
+bool _hasVideoMagic(List<int> head) {
+  if (head.length >= 8 &&
+      String.fromCharCodes(head.sublist(4, 8)) == 'ftyp') {
+    return true;
+  }
+  if (head.length >= 7 &&
+      String.fromCharCodes(head.sublist(0, 7)) == '#EXTM3U') {
+    return true;
+  }
+  return head.isNotEmpty && head.first == 0x47; // MPEG-TS sync byte
 }

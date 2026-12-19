@@ -20,6 +20,11 @@ class StreamCandidate {
   final int rank; // lower = more trusted source field
   final String referer;
   final bool hls;
+
+  /// Progressive file (mp4) served from a URL AVPlayer cannot sniff
+  /// (.php endpoint, no extension): needs VideoFormat.other hint or
+  /// init hangs while the server happily serves 206 bytes.
+  final bool progressive;
   const StreamCandidate(
     this.url,
     this.group,
@@ -27,9 +32,11 @@ class StreamCandidate {
     this.rank, {
     this.referer = '',
     this.hls = false,
+    this.progressive = false,
   });
 
-  StreamCandidate copyWith({String? referer, bool? hls, int? rank}) =>
+  StreamCandidate copyWith(
+          {String? referer, bool? hls, bool? progressive, int? rank}) =>
       StreamCandidate(
         url,
         group,
@@ -37,6 +44,7 @@ class StreamCandidate {
         rank ?? this.rank,
         referer: referer ?? this.referer,
         hls: hls ?? this.hls,
+        progressive: progressive ?? this.progressive,
       );
 }
 
@@ -52,6 +60,39 @@ class Resolved {
     this.embed, {
     this.ttl = const Duration(minutes: 8),
   });
+}
+
+enum StreamFormat { unknown, hls, progressive }
+
+/// Format from evidence, not the URL: probe content-type and magic
+/// bytes first, extension only as a last hint. A progressive mp4
+/// behind remote_control.php / get_file must not be treated as
+/// unknown (AVPlayer init stalls) nor forced HLS.
+StreamFormat detectStreamFormat(
+  String url, {
+  String contentType = '',
+  List<int> head = const [],
+}) {
+  final type = contentType.toLowerCase();
+  final text = head.isEmpty
+      ? ''
+      : String.fromCharCodes(head.take(16).where((b) => b < 128));
+  if (type.contains('mpegurl') || text.startsWith('#EXTM3U')) {
+    return StreamFormat.hls;
+  }
+  final ftyp = head.length >= 8 &&
+      String.fromCharCodes(head.sublist(4, 8)) == 'ftyp';
+  if (ftyp || type.startsWith('video/')) return StreamFormat.progressive;
+  final l = url.toLowerCase().split('?').first;
+  if (l.endsWith('.m3u8')) return StreamFormat.hls;
+  if (l.endsWith('.mp4') || l.endsWith('.webm') || l.endsWith('.mov')) {
+    return StreamFormat.progressive;
+  }
+  // remote_control.php?file=..._720.mp4 — the mp4 lives in the query.
+  if (url.toLowerCase().contains('.mp4')) return StreamFormat.progressive;
+  // Disguised TS segments (.txt/.woff2) only ever ride inside an HLS
+  // playlist the site profile already flagged; a bare one is unknown.
+  return StreamFormat.unknown;
 }
 
 /// Strongest extraction:
@@ -128,7 +169,10 @@ abstract final class Streams {
       LinkedHashMap();
 
   /// Forget a resolved page (stream links can expire or fail).
-  static void invalidate(String pageUrl) => _cache.remove(pageUrl);
+  static void invalidate(String pageUrl) {
+    _cache.remove(pageUrl);
+    clearProbeCache();
+  }
 
   static const _adTokens = [
     'preroll',
@@ -333,7 +377,15 @@ abstract final class Streams {
 
     final list = found.entries
         .map(
-          (e) => StreamCandidate(e.key, _group(e.key), _label(e.key), e.value),
+          (e) => StreamCandidate(
+            e.key,
+            _group(e.key),
+            _label(e.key),
+            e.value,
+            hls: detectStreamFormat(e.key) == StreamFormat.hls,
+            progressive:
+                detectStreamFormat(e.key) == StreamFormat.progressive,
+          ),
         )
         .toList()
       ..sort((a, b) {
@@ -957,7 +1009,12 @@ abstract final class Streams {
       if (!p.ok) continue;
       if (expectedSeconds >= 180 && p.bytes > 0 && p.bytes < 3 * 1024 * 1024)
         continue;
-      valid.add(batch[i]);
+      final fmt = detectStreamFormat(batch[i].url,
+          contentType: p.type, head: p.head);
+      valid.add(batch[i].copyWith(
+        hls: batch[i].hls || fmt == StreamFormat.hls,
+        progressive: batch[i].progressive || fmt == StreamFormat.progressive,
+      ));
     }
     return valid;
   }

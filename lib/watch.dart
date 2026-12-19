@@ -66,6 +66,7 @@ class _WatchPageState extends State<WatchPage> {
   Timer? _hide;
   int _lastProgressSave = 0;
   bool _advanced = false;
+  bool _retryLow = false;
 
   // --- Stuck-stream watchdog -------------------------------------------
   // A candidate can initialize fine and then buffer/freeze forever.
@@ -143,7 +144,8 @@ class _WatchPageState extends State<WatchPage> {
       }
       return;
     }
-    _play(WatchPage.startIndexFor(_candidates, Store.instance.quality));
+    _play(WatchPage.startIndexFor(
+        _candidates, _retryLow ? 'low' : Store.instance.quality));
   }
 
   bool _durationOk(Duration actual) {
@@ -185,15 +187,23 @@ class _WatchPageState extends State<WatchPage> {
                   : _candidates[i].referer,
               forUrl: _candidates[i].url,
             ),
-            // Extension-less playlists / disguised TS segments need
-            // the explicit HLS hint or AVPlayer rejects them.
-            formatHint: _candidates[i].hls ? VideoFormat.hls : null,
+            // Format from probe evidence: extension-less playlists /
+            // disguised TS need the HLS hint; a progressive mp4
+            // behind a .php endpoint needs VideoFormat.other, or
+            // AVPlayer init stalls while the server serves 206s.
+            formatHint: _candidates[i].hls
+                ? VideoFormat.hls
+                : _candidates[i].progressive
+                    ? VideoFormat.other
+                    : null,
           );
     try {
-      // 12s, not 20: with several candidates to fall through, a long
-      // per-candidate wait is what made failures feel endless. Local
-      // files either open fast or not at all.
-      await c.initialize().timeout(Duration(seconds: isFile ? 8 : 12));
+      // Generous init window: slow CDNs (zload remote_control.php)
+      // serve bytes for >12s before AVPlayer reports initialized;
+      // timing out and disposing mid-init is what produced the
+      // repeated 'connection shut down' requests and endless
+      // spinner cycling candidates. Fallback only on real failure.
+      await c.initialize().timeout(Duration(seconds: isFile ? 8 : 30));
     } catch (_) {
       await c.dispose();
       _busy = false;
@@ -215,35 +225,10 @@ class _WatchPageState extends State<WatchPage> {
     _idx = i;
     _player = c;
     c.addListener(_tick);
-    try {
-      await c
-          .setPlaybackSpeed(Store.instance.speed)
-          .timeout(const Duration(seconds: 3));
-    } catch (_) {}
-    final resume = resumeAt ??
-        Duration(
-          seconds: (Store.instance.progressOf(widget.video) *
-                  c.value.duration.inSeconds)
-              .round(),
-        );
-    // Explicit resume (recovery / quality switch) seeks even near the
-    // start or end; only the stored-progress resume is conservative.
-    final seekWanted = resumeAt != null
-        ? resume > Duration.zero &&
-            resume < c.value.duration - const Duration(seconds: 2)
-        : resume > const Duration(seconds: 5) &&
-            resume < c.value.duration - const Duration(seconds: 10);
-    if (seekWanted) {
-      try {
-        // A seek that hangs must not hang the whole load; the video
-        // still shows, just from wherever it landed.
-        await c.seekTo(resume).timeout(const Duration(seconds: 5));
-      } catch (_) {}
-    }
-    if (!mounted) {
-      _busy = false;
-      return;
-    }
+    // Show + play as soon as initialized. Speed/seek used to be
+    // awaited first (up to 8s of spinner on a slow CDN even though
+    // the stream had already arrived); they now run after playback
+    // starts and never block the surface.
     setState(() {
       _loading = false;
       _useEmbed = false;
@@ -251,6 +236,29 @@ class _WatchPageState extends State<WatchPage> {
     });
     if (playAfter ?? Store.instance.autoplay) c.play();
     _busy = false;
+    unawaited(() async {
+      try {
+        await c
+            .setPlaybackSpeed(Store.instance.speed)
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      final resume = resumeAt ??
+          Duration(
+            seconds: (Store.instance.progressOf(widget.video) *
+                    c.value.duration.inSeconds)
+                .round(),
+          );
+      final seekWanted = resumeAt != null
+          ? resume > Duration.zero &&
+              resume < c.value.duration - const Duration(seconds: 2)
+          : resume > const Duration(seconds: 5) &&
+              resume < c.value.duration - const Duration(seconds: 10);
+      if (seekWanted && _player == c) {
+        try {
+          await c.seekTo(resume).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
+    }());
     _pendingRecovery = false;
     _resetWatchdogBaselines(position: c.value.position);
     if (old != null && old != c) {
@@ -351,7 +359,7 @@ class _WatchPageState extends State<WatchPage> {
         return;
       }
       _bufferingSince ??= now;
-      if (now.difference(_bufferingSince!) > const Duration(seconds: 12)) {
+      if (now.difference(_bufferingSince!) > const Duration(seconds: 20)) {
         _recover();
       }
       return;
@@ -551,6 +559,10 @@ class _WatchPageState extends State<WatchPage> {
         title: 'Could not play',
         action: 'Retry',
         onAction: () {
+          // Fresh extraction + lowest quality: repeating the exact
+          // candidate/quality that just timed out only repeats the
+          // failure; a smaller file initializes far faster.
+          _retryLow = true;
           Streams.invalidate(widget.video.url);
           setState(() {
             _loading = true;
@@ -629,8 +641,14 @@ class _WatchPageState extends State<WatchPage> {
     final v = c.value;
     return Stack(
       children: [
-        // Flat dim, like the system player.
-        const Positioned.fill(child: ColoredBox(color: Color(0x66000000))),
+        // Flat dim, like the system player. IgnorePointer: the dim
+        // must not swallow taps on the empty video area — those
+        // toggle the overlay (tap hide / tap show).
+        const Positioned.fill(
+          child: IgnorePointer(
+            child: ColoredBox(color: Color(0x66000000)),
+          ),
+        ),
         Positioned(
           top: 2,
           right: 2,
