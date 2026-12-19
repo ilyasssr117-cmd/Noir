@@ -4,7 +4,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'buttons.dart';
-import 'glass.dart';
 import 'models.dart';
 import 'search.dart';
 import 'store.dart';
@@ -122,77 +121,68 @@ class _SearchPageState extends State<SearchPage> {
     return Row(
       children: [
         Expanded(
-          child: GlassSurface(
-            borderRadius: N.rField,
-            sigma: 16,
-            shadow: false,
-            tint: N.fill.withValues(alpha: N.dark ? 0.72 : 0.8),
-            child: AnimatedContainer(
-              duration: Motion.normal,
-              height: 44,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(N.rField),
-                border: Border.all(
-                  color: focused
-                      ? N.red.withValues(alpha: 0.8)
-                      : Colors.transparent,
-                  width: focused ? 1.2 : 0.5,
-                ),
+          child: AnimatedContainer(
+            duration: Motion.normal,
+            height: 44,
+            decoration: BoxDecoration(
+              color: N.fill,
+              borderRadius: BorderRadius.circular(N.rField),
+              border: Border.all(
+                color:
+                    focused ? N.red.withValues(alpha: 0.8) : Colors.transparent,
+                width: focused ? 1.2 : 0.5,
               ),
-              child: Row(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 11),
-                    child:
-                        Icon(CupertinoIcons.search, size: 18, color: N.faint),
-                  ),
-                  Expanded(
-                    child: TextField(
-                      controller: _ctrl,
-                      focusNode: _node,
-                      maxLines: 1,
-                      textInputAction: TextInputAction.search,
-                      keyboardAppearance:
-                          N.dark ? Brightness.dark : Brightness.light,
-                      cursorColor: N.red,
-                      onChanged: _onChanged,
-                      onSubmitted: _search,
-                      style: TextStyle(color: N.text, fontSize: 16),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        hintText: 'Search',
-                        hintStyle: TextStyle(color: N.faint, fontSize: 16),
-                        contentPadding:
-                            const EdgeInsets.symmetric(vertical: 11),
-                      ),
+            ),
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  child: Icon(CupertinoIcons.search, size: 18, color: N.faint),
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: _ctrl,
+                    focusNode: _node,
+                    maxLines: 1,
+                    textInputAction: TextInputAction.search,
+                    keyboardAppearance:
+                        N.dark ? Brightness.dark : Brightness.light,
+                    cursorColor: N.red,
+                    onChanged: _onChanged,
+                    onSubmitted: _search,
+                    style: TextStyle(color: N.text, fontSize: 16),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      hintText: 'Search',
+                      hintStyle: TextStyle(color: N.faint, fontSize: 16),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 11),
                     ),
                   ),
-                  AnimatedSwitcher(
-                    duration: Motion.quick,
-                    child: _ctrl.text.isEmpty
-                        ? const SizedBox(width: 11)
-                        : Pressable(
-                            key: const ValueKey('clear'),
-                            semanticLabel: 'Clear text',
-                            haptic: Haptic.selection,
-                            onTap: _clearField,
-                            child: Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 11),
-                              child: Icon(
-                                CupertinoIcons.xmark_circle_fill,
-                                size: 18,
-                                color: N.faint,
-                              ),
+                ),
+                AnimatedSwitcher(
+                  duration: Motion.quick,
+                  child: _ctrl.text.isEmpty
+                      ? const SizedBox(width: 11)
+                      : Pressable(
+                          key: const ValueKey('clear'),
+                          semanticLabel: 'Clear text',
+                          haptic: Haptic.selection,
+                          onTap: _clearField,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 11),
+                            child: Icon(
+                              CupertinoIcons.xmark_circle_fill,
+                              size: 18,
+                              color: N.faint,
                             ),
                           ),
-                  ),
-                ],
-              ),
+                        ),
+                ),
+              ],
             ),
           ),
         ),
@@ -262,6 +252,7 @@ class _SearchPageState extends State<SearchPage> {
     final m = context.margin;
     return CustomScrollView(
       physics: scrollPhysics,
+      cacheExtent: 700,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         navBar(context, 'Search'),

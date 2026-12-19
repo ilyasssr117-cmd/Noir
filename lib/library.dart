@@ -263,8 +263,8 @@ class _LibraryPageState extends State<LibraryPage> {
                             fit: StackFit.expand,
                             children: [
                               VideoThumb(video: v, memWidth: 336),
-                              Positioned(
-                                right: 5,
+                              PositionedDirectional(
+                                end: 5,
                                 bottom: 5,
                                 child: DurationBadge(text: v.duration),
                               ),
@@ -329,8 +329,8 @@ class _LibraryPageState extends State<LibraryPage> {
                           fit: StackFit.expand,
                           children: [
                             VideoThumb(video: v, memWidth: 336),
-                            Positioned(
-                              right: 5,
+                            PositionedDirectional(
+                              end: 5,
                               bottom: 5,
                               child: DurationBadge(text: v.duration),
                             ),
@@ -455,7 +455,7 @@ class _LibraryPageState extends State<LibraryPage> {
         return const Empty(
           icon: CupertinoIcons.heart,
           title: 'No Favorites',
-          hint: 'Tap the heart on a video to add it here.',
+          hint: 'Long-press a video, or use Favorite on its page.',
         );
       case 1:
         return const Empty(

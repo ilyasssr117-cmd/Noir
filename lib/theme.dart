@@ -1,26 +1,31 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart'
     show CupertinoPageRoute, CupertinoThemeData;
 import 'package:flutter/material.dart';
 
-/// NOIR on iOS conventions: true black, system grays, hairline separators,
-/// one signal-red tint, system type. Nothing decorative.
+import 'glass.dart';
+
+/// NOIR on iOS conventions: layered matte-black surfaces (never flat
+/// #000 everywhere — pure black is reserved for the video canvas),
+/// system grays, hairline separators, one signal-red tint, system
+/// type. Nothing decorative.
 abstract final class N {
   static const red = Color(0xFFFF1E3C); // NOIR signal red
   static const redDark = Color(0xFFD90429); // fills that carry white text
 
   static bool dark = true;
 
-  /// Feed background (Home, Search, player).
-  static Color get bg => dark ? const Color(0xFF000000) : Colors.white;
+  /// Feed background (Home, Search). Layered near-black so cards,
+  /// fills and glass read as separate planes above it.
+  static Color get bg => dark ? const Color(0xFF0B0B0D) : Colors.white;
 
-  /// Grouped background (Settings, Library).
+  /// Grouped background (Settings, Library): one step below the
+  /// grouped-row surface, so groups lift off the page.
   static Color get groupBg =>
-      dark ? const Color(0xFF000000) : const Color(0xFFF2F2F7);
+      dark ? const Color(0xFF0B0B0D) : const Color(0xFFF2F2F7);
   static Color get surface =>
-      dark ? const Color(0xFF17171A) : Colors.white; // grouped rows
+      dark ? const Color(0xFF1A1A1E) : Colors.white; // grouped rows
   static Color get surface2 => dark
       ? const Color(0xFF2C2C2E)
       : const Color(0xFFE5E5EA); // image placeholders
@@ -141,38 +146,28 @@ class _ToastPill extends StatelessWidget {
   final String message;
   @override
   Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 220),
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
       curve: Curves.easeOut,
       builder: (_, t, child) => Opacity(
         opacity: t,
         child:
             Transform.translate(offset: Offset(0, (1 - t) * 10), child: child),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            decoration: BoxDecoration(
-              color:
-                  (N.dark ? const Color(0xFF26262B) : const Color(0xFFF2F2F7))
-                      .withValues(alpha: 0.92),
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: N.line, width: 0.33),
-            ),
-            child: Text(
-              message,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
-                color: N.text,
-                decoration: TextDecoration.none,
-              ),
-            ),
+      child: GlassSurface(
+        borderRadius: 22,
+        sigma: 20,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            color: N.text,
+            decoration: TextDecoration.none,
           ),
         ),
       ),
@@ -209,7 +204,7 @@ class BrightnessScope extends InheritedWidget {
 /// effective brightness, in the app builder.
 ThemeData noirTheme(Brightness b) {
   final dark = b == Brightness.dark;
-  final bg = dark ? const Color(0xFF000000) : Colors.white;
+  final bg = dark ? const Color(0xFF0B0B0D) : Colors.white;
   final surface = dark ? const Color(0xFF1C1C1E) : Colors.white;
   final line = dark ? const Color(0xFF38383A) : const Color(0xFFD1D1D6);
   final text = dark ? Colors.white : Colors.black;
@@ -292,10 +287,10 @@ class _NavHeader extends SliverPersistentHeaderDelegate {
   Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
     final t = (shrinkOffset / (maxExtent - minExtent)).clamp(0.0, 1.0);
     final bg = grouped ? N.groupBg : N.bg;
-    final opaque = MediaQuery.highContrastOf(context);
+    final opaque = Glass.isOpaque(context);
     return ClipRect(
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        filter: Glass.filter(18, dark: N.dark),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: bg.withValues(alpha: opaque ? 1 : 0.72 + 0.2 * t),

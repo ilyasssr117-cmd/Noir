@@ -6,7 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import 'buttons.dart';
-import 'progress.dart';
+import 'player_controls.dart';
+import 'progress.dart' show fmtProgressTime;
 import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -60,7 +61,9 @@ class _PlayerPageState extends State<PlayerPage> {
     super.initState();
     final ar = c.value.aspectRatio;
     playerOrientation(portrait: ar > 0 && ar < 1);
-    c.addListener(_tick);
+    // No page-level tick listener: VideoControls rebuilds itself on
+    // position updates. setState here rebuilt the whole fullscreen
+    // page several times a second.
     _scheduleHide();
   }
 
@@ -69,13 +72,8 @@ class _PlayerPageState extends State<PlayerPage> {
     _hide?.cancel();
     _flashTimer?.cancel();
     if (_boosting) c.setPlaybackSpeed(_speedBefore);
-    c.removeListener(_tick);
     browseOrientation();
     super.dispose();
-  }
-
-  void _tick() {
-    if (mounted) setState(() {});
   }
 
   void _scheduleHide() {
@@ -93,14 +91,8 @@ class _PlayerPageState extends State<PlayerPage> {
     });
   }
 
-  Future<void> _skip(int sec) async {
-    final pos = c.value.position + Duration(seconds: sec);
-    final dur = c.value.duration;
-    await c.seekTo(
-      pos < Duration.zero ? Duration.zero : (pos > dur ? dur : pos),
-    );
-    _showFlash(sec > 0 ? '+${sec}s' : '${sec}s');
-    if (Store.instance.haptics) HapticFeedback.selectionClick();
+  void _skip(bool forward) {
+    _showFlash(doubleTapSeek(c, forward: forward));
   }
 
   Widget _surface() {
@@ -118,7 +110,9 @@ class _PlayerPageState extends State<PlayerPage> {
       );
     }
     return Center(
-      child: AspectRatio(aspectRatio: ar, child: VideoPlayer(c)),
+      child: RepaintBoundary(
+        child: AspectRatio(aspectRatio: ar, child: VideoPlayer(c)),
+      ),
     );
   }
 
@@ -142,7 +136,7 @@ class _PlayerPageState extends State<PlayerPage> {
                     if (_controls) _scheduleHide();
                   },
                   onDoubleTapDown: (d) =>
-                      _skip(d.localPosition.dx < width / 2 ? -10 : 10),
+                      _skip(d.localPosition.dx >= width / 2),
                   onDoubleTap: () {},
                   onLongPressStart: (_) {
                     _speedBefore = v.playbackSpeed;
@@ -164,38 +158,13 @@ class _PlayerPageState extends State<PlayerPage> {
                   },
                 ),
               ),
-              if (v.isBuffering)
-                const Center(
-                  child: CupertinoActivityIndicator(
-                    radius: 16,
-                    color: Colors.white,
-                  ),
-                ),
-              if (_flash != null)
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      _flash!,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
+              if (_flash != null) SeekFlash(_flash!),
               AnimatedOpacity(
                 opacity: _controls ? 1 : 0,
-                duration: const Duration(milliseconds: 200),
-                child: IgnorePointer(ignoring: !_controls, child: _bar(v)),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 200),
+                child: IgnorePointer(ignoring: !_controls, child: _bar()),
               ),
             ],
           );
@@ -204,122 +173,62 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  Widget _bar(VideoPlayerValue v) {
-    return Stack(
-      children: [
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: Container(
-            padding: EdgeInsets.fromLTRB(
-              8 + context.safe.left,
-              context.safe.top + 4,
-              8 + context.safe.right,
-              20,
-            ),
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.black54, Colors.transparent],
-              ),
-            ),
-            child: Row(
-              children: [
-                RoundIconButton(
-                  icon: CupertinoIcons.chevron_down,
-                  size: 36,
-                  iconSize: 18,
-                  onTap: () => Navigator.of(context).pop(),
-                  label: 'Close',
-                ),
-                Expanded(
-                  child: Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                RoundIconButton(
-                  icon: _cover
-                      ? CupertinoIcons.rectangle_compress_vertical
-                      : CupertinoIcons.rectangle_expand_vertical,
-                  size: 36,
-                  iconSize: 18,
-                  label: 'Fit or fill',
-                  onTap: () {
-                    setState(() => _cover = !_cover);
-                    _showFlash(_cover ? 'Fill' : 'Fit');
-                  },
-                ),
-                RoundIconButton(
-                  icon: CupertinoIcons.gauge,
-                  size: 36,
-                  iconSize: 18,
-                  label: 'Speed',
-                  onTap: () async {
-                    final s = await showPicker<double>(
-                      context,
-                      title: 'Playback speed',
-                      selected: v.playbackSpeed,
-                      options: [
-                        for (final x in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
-                          (x, '${x}x'),
-                      ],
-                    );
-                    if (s != null) {
-                      c.setPlaybackSpeed(s);
-                      Store.instance.setSpeed(s);
-                    }
-                  },
-                ),
+  Widget _bar() {
+    return VideoControls(
+      controller: c,
+      title: widget.title,
+      centerSize: 52,
+      progressLabelSize: 12,
+      horizontalInset: 16,
+      bottomInset: context.safe.bottom + 10,
+      onSeek: (target) {
+        c.seekTo(target);
+        _scheduleHide();
+      },
+      onPlayPause: () {
+        c.value.isPlaying ? c.pause() : c.play();
+        _scheduleHide();
+      },
+      topLeading: RoundIconButton(
+        icon: CupertinoIcons.chevron_down,
+        size: 36,
+        iconSize: 18,
+        onTap: () => Navigator.of(context).pop(),
+        label: 'Close',
+      ),
+      topActions: [
+        RoundIconButton(
+          icon: _cover
+              ? CupertinoIcons.rectangle_compress_vertical
+              : CupertinoIcons.rectangle_expand_vertical,
+          size: 36,
+          iconSize: 18,
+          label: 'Fit or fill',
+          onTap: () {
+            setState(() => _cover = !_cover);
+            _showFlash(_cover ? 'Fill' : 'Fit');
+          },
+        ),
+        RoundIconButton(
+          icon: CupertinoIcons.gauge,
+          size: 36,
+          iconSize: 18,
+          label: 'Speed',
+          onTap: () async {
+            final s = await showPicker<double>(
+              context,
+              title: 'Playback speed',
+              selected: c.value.playbackSpeed,
+              options: [
+                for (final x in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+                  (x, '${x}x'),
               ],
-            ),
-          ),
-        ),
-        Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Glyph(
-                CupertinoIcons.gobackward_10,
-                size: 34,
-                onTap: () => _skip(-10),
-                label: 'Back 10 seconds',
-              ),
-              const SizedBox(width: 30),
-              Glyph(
-                v.isPlaying
-                    ? CupertinoIcons.pause_fill
-                    : CupertinoIcons.play_fill,
-                size: 52,
-                label: v.isPlaying ? 'Pause' : 'Play',
-                onTap: () {
-                  v.isPlaying ? c.pause() : c.play();
-                  _scheduleHide();
-                },
-              ),
-              const SizedBox(width: 30),
-              Glyph(
-                CupertinoIcons.goforward_10,
-                size: 34,
-                onTap: () => _skip(10),
-                label: 'Forward 10 seconds',
-              ),
-            ],
-          ),
-        ),
-        Positioned(
-          left: 16 + context.safe.left,
-          right: 16 + context.safe.right,
-          bottom: context.safe.bottom + 10,
-          child: ControllerProgressBar(controller: c, labelFontSize: 12),
+            );
+            if (s != null) {
+              c.setPlaybackSpeed(s);
+              Store.instance.setSpeed(s);
+            }
+          },
         ),
       ],
     );

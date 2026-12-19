@@ -113,7 +113,7 @@ class _NoirDockState extends State<NoirDock> {
             curve: Motion.curve,
             width: width,
             height: height,
-            child: GlassSurface(
+            child: LiquidGlassBar(
               borderRadius: Radii.dock,
               padding: const EdgeInsets.all(kDockPadding),
               child: LayoutBuilder(

@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 
 import 'buttons.dart';
@@ -51,7 +49,7 @@ class NoirTopBar extends StatelessWidget implements PreferredSizeWidget {
     if (!opaque) {
       bar = ClipRect(
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          filter: Glass.filter(22, dark: N.dark),
           child: bar,
         ),
       );

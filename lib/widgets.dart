@@ -229,7 +229,14 @@ Future<T?> showPicker<T>(
                       ? const Icon(CupertinoIcons.checkmark, size: 18)
                       : null,
                 ),
-                Text(label),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
                 const SizedBox(width: 28),
               ],
             ),
@@ -316,98 +323,106 @@ class VideoCard extends StatelessWidget {
   final List<VideoItem> related;
   final int memWidth;
 
+  void _open(BuildContext context) {
+    Navigator.of(context).push(
+      pageRoute(context, (_) => WatchPage(video: video, related: related)),
+    );
+  }
+
+  /// Secondary actions live here, not as overlays on every thumbnail:
+  /// a dense grid of heart buttons is visual noise and 44pt targets
+  /// squeezed into 30pt circles.
+  Future<void> _menu(BuildContext context) async {
+    final store = Store.instance;
+    final fav = store.isFav(video);
+    final action = await showCupertinoModalPopup<String>(
+      context: context,
+      builder: (c) => CupertinoActionSheet(
+        title: Text(
+          video.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(c, 'play'),
+            child: const Text('Play'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(c, 'fav'),
+            child: Text(fav ? 'Remove from Favorites' : 'Add to Favorites'),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(c),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    if (action == 'play') _open(context);
+    if (action == 'fav') {
+      if (store.haptics) HapticFeedback.lightImpact();
+      store.toggleFav(video);
+      toast(context, fav ? 'Removed from Favorites' : 'Added to Favorites',
+          aboveDock: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = Store.instance;
     return Tap(
       pressedOpacity: 0.7,
-      onTap: () => Navigator.of(context).push(
-        pageRoute(context, (_) => WatchPage(video: video, related: related)),
-      ),
+      onTap: () => _open(context),
+      onLongPress: () => _menu(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(N.rCard),
-            child: AspectRatio(
-              aspectRatio: 16 / 9,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  VideoThumb(video: video, memWidth: memWidth),
-                  Positioned(
-                    right: 6,
-                    bottom: 6,
-                    child: DurationBadge(text: video.duration),
-                  ),
-                  Positioned(
-                    right: 2,
-                    top: 2,
-                    child: ListenableBuilder(
-                      listenable: store,
-                      builder: (_, __) {
-                        final fav = store.isFav(video);
-                        return Semantics(
-                          button: true,
-                          label: fav
-                              ? 'Remove from favorites'
-                              : 'Add to favorites',
-                          child: Tap(
-                            onTap: () {
-                              if (store.haptics) HapticFeedback.lightImpact();
-                              store.toggleFav(video);
-                            },
-                            child: Container(
-                              width: 30,
-                              height: 30,
-                              margin: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.38),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                fav
-                                    ? CupertinoIcons.heart_fill
-                                    : CupertinoIcons.heart,
-                                size: 18,
-                                color: fav ? N.red : Colors.white,
-                                shadows: const [
-                                  Shadow(color: Colors.black54, blurRadius: 6),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
+          // Isolate the artwork: image decode/fade must not repaint
+          // neighbouring cells while scrolling.
+          RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(N.rCard),
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    VideoThumb(video: video, memWidth: memWidth),
+                    PositionedDirectional(
+                      end: 6,
+                      bottom: 6,
+                      child: DurationBadge(text: video.duration),
                     ),
-                  ),
-                  if (store.progressOf(video) > 0)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: LinearProgressIndicator(
-                        value: store.progressOf(video),
-                        minHeight: 3,
-                        color: N.red,
-                        backgroundColor: Colors.black38,
+                    if (store.progressOf(video) > 0)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: LinearProgressIndicator(
+                          value: store.progressOf(video),
+                          minHeight: 3,
+                          color: N.red,
+                          backgroundColor: Colors.black38,
+                        ),
                       ),
-                    ),
-                  // Hairline edge, as on system artwork.
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(N.rCard),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.1),
-                            width: 0.5,
+                    // Hairline edge, as on system artwork.
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(N.rCard),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.1),
+                              width: 0.5,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -433,6 +448,9 @@ class VideoGrid extends StatelessWidget {
     final shown = videos.where((v) => v.thumb.trim().isNotEmpty).toList();
     return GridView.builder(
       physics: scrollPhysics,
+      // ~1.5 screens of pre-built cells: smooth fast scroll without
+      // decoding the whole feed into memory.
+      cacheExtent: 700,
       padding: EdgeInsets.fromLTRB(
         context.margin,
         12,
@@ -501,8 +519,8 @@ class VideoRow extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     VideoThumb(video: video, memWidth: 450),
-                    Positioned(
-                      right: 5,
+                    PositionedDirectional(
+                      end: 5,
                       bottom: 5,
                       child: DurationBadge(text: video.duration),
                     ),
@@ -669,184 +687,6 @@ class _SkeletonState extends State<SliverSkeletonGrid>
               _bar(0.92),
               const SizedBox(height: 7),
               _bar(0.55),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Featured hero, NOIR's take on the reference layout: large artwork,
-/// gradient scrim, brand pill, overline, title, real duration metadata,
-/// red Play + glass Details. Details opens a real sheet (favorite/play).
-class FeaturedHero extends StatelessWidget {
-  const FeaturedHero({
-    super.key,
-    required this.video,
-    required this.category,
-    required this.related,
-  });
-  final VideoItem video;
-  final String category;
-  final List<VideoItem> related;
-
-  void _play(BuildContext context) => Navigator.of(context).push(
-        pageRoute(context, (_) => WatchPage(video: video, related: related)),
-      );
-
-  void _details(BuildContext context) {
-    final store = Store.instance;
-    showCupertinoModalPopup<void>(
-      context: context,
-      builder: (c) => CupertinoActionSheet(
-        title: Text(video.title),
-        message: Text('$category · ${video.duration}'),
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(c);
-              _play(context);
-            },
-            child: const Text('Play'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              store.toggleFav(video);
-              Navigator.pop(c);
-            },
-            child: Text(store.isFav(video)
-                ? 'Remove from Favorites'
-                : 'Add to Favorites'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(c),
-          child: const Text('Cancel'),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final m = context.margin;
-    final w = MediaQuery.sizeOf(context).width - m * 2;
-    final h = (w * 1.08).clamp(340.0, 470.0);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(m, 6, m, 4),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: SizedBox(
-          height: h,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              VideoThumb(video: video, memWidth: 900),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0x33000000),
-                      Color(0x00000000),
-                      Color(0xB3000000),
-                      Color(0xF2000000),
-                    ],
-                    stops: [0, 0.35, 0.72, 1],
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 14,
-                top: 14,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.42),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.18),
-                      width: 0.5,
-                    ),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(CupertinoIcons.play_fill, size: 12, color: N.red),
-                      SizedBox(width: 7),
-                      Text(
-                        'NOIR',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 2.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 18,
-                right: 18,
-                bottom: 18,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('●  FEATURED · ${category.toUpperCase()}',
-                        style: N.overline),
-                    const SizedBox(height: 8),
-                    Text(
-                      video.title,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 25,
-                        height: 1.12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.4,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '${video.duration}  ·  Video',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.78),
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: NoirButton(
-                            label: 'Play',
-                            icon: CupertinoIcons.play_fill,
-                            onPressed: () => _play(context),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: NoirButton(
-                            label: 'Details',
-                            icon: CupertinoIcons.info_circle,
-                            style: NoirButtonStyle.secondary,
-                            onPressed: () => _details(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
         ),

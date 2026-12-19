@@ -1,9 +1,8 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/cupertino.dart'
     show CupertinoActivityIndicator, CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 
+import 'glass.dart';
 import 'theme.dart';
 import 'touch.dart';
 
@@ -139,6 +138,7 @@ class RoundIconButton extends StatelessWidget {
     this.color = Colors.white,
     this.background = const Color(0x8C000000),
     this.border = const Color(0x26FFFFFF),
+    this.blur = true,
   });
 
   final IconData icon;
@@ -149,6 +149,10 @@ class RoundIconButton extends StatelessWidget {
   final Color color;
   final Color background;
   final Color border;
+
+  /// Backdrop blur. Must be false when the button sits ON a glass
+  /// bar — nested BackdropFilters stack saveLayers and jank.
+  final bool blur;
 
   @override
   Widget build(BuildContext context) {
@@ -161,17 +165,18 @@ class RoundIconButton extends StatelessWidget {
         width: box,
         height: box,
         child: Center(
-          // Liquid glass over video: real backdrop blur + tint +
-          // hairline rim. Opaque fallback on Increase Contrast.
+          // Liquid glass over video: blur + saturation lift + tint
+          // + hairline rim. Opaque fallback on Increase Contrast /
+          // Reduce Transparency; solid when [blur] is false.
           child: ClipOval(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-              child: Container(
+            child: _maybeBlur(
+              context,
+              Container(
                 width: size,
                 height: size,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: MediaQuery.highContrastOf(context)
+                  color: (!blur || Glass.isOpaque(context))
                       ? background.withValues(alpha: 1)
                       : background,
                   border: Border.all(color: border, width: 0.5),
@@ -182,6 +187,16 @@ class RoundIconButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+extension on RoundIconButton {
+  Widget _maybeBlur(BuildContext context, Widget child) {
+    if (!blur || Glass.isOpaque(context)) return child;
+    return BackdropFilter(
+      filter: Glass.filter(14, dark: true),
+      child: child,
     );
   }
 }
@@ -201,6 +216,9 @@ class PageBackButton extends StatelessWidget {
         color: onGlass ? N.text : Colors.white,
         background: onGlass ? N.fill : const Color(0x8C000000),
         border: onGlass ? N.line : const Color(0x26FFFFFF),
+        // On a glass bar the bar already blurs; a second blur here
+        // would nest BackdropFilters.
+        blur: !onGlass,
         onTap: onPressed ?? () => Navigator.of(context).maybePop(),
       );
 }

@@ -49,6 +49,7 @@ class SettingsPage extends StatelessWidget {
         color: N.groupBg,
         child: CustomScrollView(
           physics: scrollPhysics,
+          cacheExtent: 700,
           slivers: [
             navBar(context, 'Settings', grouped: true),
             SliverPadding(
@@ -77,35 +78,36 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ]),
                   _Group('Playback', [
+                    // One control for the two overlapping autoplay
+                    // toggles: they were never independent choices.
                     _Row(
                       icon: CupertinoIcons.play_fill,
                       title: 'Autoplay',
-                      subtitle: 'Start playing when a video opens',
-                      onTap: () => store.setAutoplay(!store.autoplay),
-                      trailing: CupertinoSwitch(
-                        activeTrackColor: N.red,
-                        inactiveTrackColor: N.surface2,
-                        value: store.autoplay,
-                        onChanged: (v) {
-                          Haptics.play(Haptic.selection);
-                          store.setAutoplay(v);
-                        },
-                      ),
-                    ),
-                    _Row(
-                      icon: CupertinoIcons.forward_end_fill,
-                      title: 'Autoplay Next',
-                      subtitle: 'Continue with the next video',
-                      onTap: () => store.setAutoplayNext(!store.autoplayNext),
-                      trailing: CupertinoSwitch(
-                        activeTrackColor: N.red,
-                        inactiveTrackColor: N.surface2,
-                        value: store.autoplayNext,
-                        onChanged: (v) {
-                          Haptics.play(Haptic.selection);
-                          store.setAutoplayNext(v);
-                        },
-                      ),
+                      subtitle: 'When a video opens, and what follows',
+                      value: !store.autoplay
+                          ? 'Off'
+                          : store.autoplayNext
+                              ? 'On + Next'
+                              : 'On',
+                      onTap: () async {
+                        final v = await showPicker<String>(
+                          context,
+                          title: 'Autoplay',
+                          selected: !store.autoplay
+                              ? 'off'
+                              : store.autoplayNext
+                                  ? 'next'
+                                  : 'on',
+                          options: const [
+                            ('off', 'Off'),
+                            ('on', 'Play on open'),
+                            ('next', 'Play on open + next'),
+                          ],
+                        );
+                        if (v == null) return;
+                        store.setAutoplay(v != 'off');
+                        store.setAutoplayNext(v == 'next');
+                      },
                     ),
                     _Row(
                       icon: CupertinoIcons.slider_horizontal_3,
@@ -164,7 +166,7 @@ class SettingsPage extends StatelessWidget {
                       ),
                     ),
                   ]),
-                  _Group('Storage', [
+                  _Group('Storage & Data', [
                     _Row(
                       icon: CupertinoIcons.trash,
                       title: 'Clear Cache',
@@ -344,7 +346,8 @@ class _Row extends StatelessWidget {
                   Text(title, style: N.label),
                   if (subtitle != null)
                     Text(subtitle!,
-                        style: N.caption, maxLines: 1,
+                        style: N.caption,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis),
                 ],
               ),

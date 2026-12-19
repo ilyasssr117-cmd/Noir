@@ -120,7 +120,7 @@ void main() {
 
     // Starts Dark (stored): UI must be dark.
     expect(N.dark, isTrue);
-    expect(settingsBg(), const Color(0xFF000000));
+    expect(settingsBg(), const Color(0xFF0B0B0D));
 
     Future<void> pickAppearance(String label) async {
       await tester.tap(find.text('Appearance').last);
@@ -141,7 +141,7 @@ void main() {
     await pickAppearance('Dark');
     expect(Store.instance.themeMode, 'dark');
     expect(N.dark, isTrue, reason: 'Dark selected must mean dark UI');
-    expect(settingsBg(), const Color(0xFF000000));
+    expect(settingsBg(), const Color(0xFF0B0B0D));
 
     // System follows the platform brightness both ways.
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
@@ -300,18 +300,35 @@ void main() {
     await _tapTab(tester, 3);
     expect(find.byType(SettingsPage), findsOneWidget);
 
-    // Switch rows toggle by tapping the row text, exactly once.
+    // Autoplay is one popup control for both overlapping toggles.
+    expect(find.text('Autoplay Next'), findsNothing);
     await tester.tap(find.text('Autoplay'));
-    await tester.pump(const Duration(milliseconds: 600));
+    await _pumpSheet(tester);
+    await tester.tap(find.text('Off').last);
+    await _pumpSheet(tester);
     expect(Store.instance.autoplay, isFalse);
-    // And by tapping the switch itself, exactly once (no double toggle).
+    expect(Store.instance.autoplayNext, isFalse);
+    await tester.tap(find.text('Autoplay'));
+    await _pumpSheet(tester);
+    await tester.tap(find.text('Play on open').last);
+    await _pumpSheet(tester);
+    expect(Store.instance.autoplay, isTrue);
+    expect(Store.instance.autoplayNext, isFalse);
+    await tester.tap(find.text('Autoplay'));
+    await _pumpSheet(tester);
+    await tester.tap(find.text('Play on open + next').last);
+    await _pumpSheet(tester);
+    expect(Store.instance.autoplay, isTrue);
+    expect(Store.instance.autoplayNext, isTrue);
+
+    // Switch rows toggle by tapping the switch itself, exactly once
+    // (no double toggle from the row handler).
     await tester.tap(find.byType(CupertinoSwitch).first);
     await tester.pump(const Duration(milliseconds: 600));
-    expect(Store.instance.autoplay, isTrue);
-
-    await tester.tap(find.text('Autoplay Next'));
+    expect(Store.instance.haptics, isFalse);
+    await tester.tap(find.byType(CupertinoSwitch).first);
     await tester.pump(const Duration(milliseconds: 600));
-    expect(Store.instance.autoplayNext, isFalse);
+    expect(Store.instance.haptics, isTrue);
 
     await tester.tap(find.text('Haptics'));
     await tester.pump(const Duration(milliseconds: 600));

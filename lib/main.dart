@@ -211,7 +211,17 @@ class _ShellState extends State<Shell> {
               child: IndexedStack(
                 index: _tab.index,
                 sizing: StackFit.expand,
-                children: _pages(brightness),
+                children: [
+                  // Hidden tabs keep state but their tickers pause:
+                  // no skeleton pulse / animations burning frames
+                  // off-screen. (IndexedStack, not opacity: exactly
+                  // one page is painted and hit-testable.)
+                  for (var i = 0; i < 4; i++)
+                    TickerMode(
+                      enabled: i == _tab.index,
+                      child: _pages(brightness)[i],
+                    ),
+                ],
               ),
             ),
           ),

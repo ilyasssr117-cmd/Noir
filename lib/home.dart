@@ -62,6 +62,7 @@ class _HomePageState extends State<HomePage> {
     final m = context.margin;
     return CustomScrollView(
       physics: scrollPhysics,
+      cacheExtent: 700,
       slivers: [
         navBar(context, 'Home'),
         CupertinoSliverRefreshControl(
@@ -147,16 +148,9 @@ class _HomePageState extends State<HomePage> {
           )
         else ...[
           SliverToBoxAdapter(
-            child: FeaturedHero(
-              video: _videos.first,
-              category: _category,
-              related: _videos,
-            ),
-          ),
-          SliverToBoxAdapter(
             child: SectionTitle('Latest $_category', top: 16, bottom: 10),
           ),
-          SliverVideoGrid(videos: _videos.skip(1).toList(), related: _videos),
+          SliverVideoGrid(videos: _videos, related: _videos),
         ],
       ],
     );

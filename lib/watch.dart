@@ -12,7 +12,7 @@ import 'buttons.dart';
 import 'models.dart';
 import 'net.dart';
 import 'player.dart';
-import 'progress.dart';
+import 'player_controls.dart';
 import 'save.dart';
 import 'store.dart';
 import 'streams.dart';
@@ -63,7 +63,8 @@ class _WatchPageState extends State<WatchPage> {
   int _idx = 0;
   bool _loading = true, _useEmbed = false, _failed = false, _busy = false;
   bool _controls = true;
-  Timer? _hide;
+  String? _flash;
+  Timer? _hide, _flashTimer;
   int _lastProgressSave = 0;
   bool _advanced = false;
   bool _retryLow = false;
@@ -529,6 +530,7 @@ class _WatchPageState extends State<WatchPage> {
   @override
   void dispose() {
     _hide?.cancel();
+    _flashTimer?.cancel();
     _watchdog?.cancel();
     _player?.removeListener(_tick);
     _player?.dispose();
@@ -581,7 +583,9 @@ class _WatchPageState extends State<WatchPage> {
       alignment: Alignment.center,
       children: [
         Center(
-          child: AspectRatio(aspectRatio: ar, child: VideoPlayer(c)),
+          child: RepaintBoundary(
+            child: AspectRatio(aspectRatio: ar, child: VideoPlayer(c)),
+          ),
         ),
         Positioned.fill(
           child: GestureDetector(
@@ -590,41 +594,35 @@ class _WatchPageState extends State<WatchPage> {
               setState(() => _controls = !_controls);
               if (_controls) _scheduleHide();
             },
-            onDoubleTap: _fullscreen,
+            // One seek mechanism: scrub, or double-tap a half for
+            // ∓10s. Fullscreen has its own button.
+            onDoubleTapDown: (d) {
+              final width = MediaQuery.sizeOf(context).width;
+              _noteSeek();
+              final label =
+                  doubleTapSeek(c, forward: d.localPosition.dx >= width / 2);
+              setState(() => _flash = label);
+              _flashTimer?.cancel();
+              _flashTimer = Timer(const Duration(milliseconds: 650), () {
+                if (mounted) setState(() => _flash = null);
+              });
+              _scheduleHide();
+            },
+            onDoubleTap: () {},
           ),
         ),
+        if (_flash != null) Positioned.fill(child: SeekFlash(_flash!)),
         Positioned.fill(
-          child: ListenableBuilder(
-            listenable: c,
-            builder: (_, __) => Stack(
-              fit: StackFit.expand,
-              children: [
-                if (c.value.isBuffering) const Loading(),
-                AnimatedOpacity(
-                  opacity: _controls ? 1 : 0,
-                  duration: const Duration(milliseconds: 200),
-                  child:
-                      IgnorePointer(ignoring: !_controls, child: _overlay(c)),
-                ),
-              ],
-            ),
+          child: AnimatedOpacity(
+            opacity: _controls ? 1 : 0,
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            child: IgnorePointer(ignoring: !_controls, child: _overlay(c)),
           ),
         ),
       ],
     );
-  }
-
-  Future<void> _seekBy(int sec) async {
-    final c = _player;
-    if (c == null) return;
-    _noteSeek();
-    final pos = c.value.position + Duration(seconds: sec);
-    final dur = c.value.duration;
-    await c.seekTo(
-      pos < Duration.zero ? Duration.zero : (pos > dur ? dur : pos),
-    );
-    if (Store.instance.haptics) HapticFeedback.selectionClick();
-    _scheduleHide();
   }
 
   Future<void> _pickQuality() async {
@@ -638,86 +636,32 @@ class _WatchPageState extends State<WatchPage> {
   }
 
   Widget _overlay(VideoPlayerController c) {
-    final v = c.value;
-    return Stack(
-      children: [
-        // Flat dim, like the system player. IgnorePointer: the dim
-        // must not swallow taps on the empty video area — those
-        // toggle the overlay (tap hide / tap show).
-        const Positioned.fill(
-          child: IgnorePointer(
-            child: ColoredBox(color: Color(0x66000000)),
+    return VideoControls(
+      controller: c,
+      onSeek: (target) {
+        _noteSeek();
+        c.seekTo(target);
+        _scheduleHide();
+      },
+      onPlayPause: () {
+        c.value.isPlaying ? c.pause() : c.play();
+        _scheduleHide();
+      },
+      topActions: [
+        if (_qualities.length > 1)
+          RoundIconButton(
+            icon: CupertinoIcons.slider_horizontal_3,
+            size: 34,
+            iconSize: 17,
+            onTap: _pickQuality,
+            label: 'Quality',
           ),
-        ),
-        Positioned(
-          top: 2,
-          right: 2,
-          child: Row(
-            children: [
-              if (_qualities.length > 1)
-                RoundIconButton(
-                  icon: CupertinoIcons.slider_horizontal_3,
-                  size: 34,
-                  iconSize: 17,
-                  onTap: _pickQuality,
-                  label: 'Quality',
-                ),
-              RoundIconButton(
-                icon: CupertinoIcons.fullscreen,
-                size: 34,
-                iconSize: 17,
-                onTap: _fullscreen,
-                label: 'Fullscreen',
-              ),
-            ],
-          ),
-        ),
-        // The buffering spinner owns the center while loading.
-        if (!v.isBuffering)
-          Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Glyph(
-                  CupertinoIcons.gobackward_10,
-                  size: 28,
-                  onTap: () => _seekBy(-10),
-                  label: 'Back 10 seconds',
-                ),
-                const SizedBox(width: 18),
-                Glyph(
-                  v.isPlaying
-                      ? CupertinoIcons.pause_fill
-                      : CupertinoIcons.play_fill,
-                  size: 40,
-                  onTap: () {
-                    v.isPlaying ? c.pause() : c.play();
-                    _scheduleHide();
-                  },
-                  label: v.isPlaying ? 'Pause' : 'Play',
-                ),
-                const SizedBox(width: 18),
-                Glyph(
-                  CupertinoIcons.goforward_10,
-                  size: 28,
-                  onTap: () => _seekBy(10),
-                  label: 'Forward 10 seconds',
-                ),
-              ],
-            ),
-          ),
-        Positioned(
-          left: 14,
-          right: 14,
-          bottom: 4,
-          child: ControllerProgressBar(
-            controller: c,
-            onSeek: (target) {
-              _noteSeek();
-              c.seekTo(target);
-              _scheduleHide();
-            },
-          ),
+        RoundIconButton(
+          icon: CupertinoIcons.fullscreen,
+          size: 34,
+          iconSize: 17,
+          onTap: _fullscreen,
+          label: 'Fullscreen',
         ),
       ],
     );
@@ -758,17 +702,17 @@ class _WatchPageState extends State<WatchPage> {
     return switch (task.state) {
       DownloadState.downloading => _action(
           CupertinoIcons.pause_circle,
-          'Pause · ${task.percent}%',
+          'Pause',
           () => dl.pause(task),
         ),
       DownloadState.paused => _action(
           CupertinoIcons.play_circle,
-          'Resume · ${task.percent}%',
+          'Resume',
           () => dl.resume(task),
         ),
       DownloadState.failed => _action(
           CupertinoIcons.arrow_clockwise,
-          'Retry download',
+          'Retry',
           () => dl.resume(task),
         ),
       _ => _action(
@@ -880,6 +824,7 @@ class _WatchPageState extends State<WatchPage> {
       body: ListView(
         physics: scrollPhysics,
         padding: EdgeInsets.only(bottom: 32 + context.safe.bottom),
+        cacheExtent: 700,
         children: [
           AspectRatio(
             aspectRatio: 16 / 9,
@@ -891,10 +836,6 @@ class _WatchPageState extends State<WatchPage> {
               widget.video.title,
               style: N.head.copyWith(fontSize: 19),
             ),
-          ),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: m),
-            child: Text(widget.video.duration, style: N.caption),
           ),
           Padding(
             padding: EdgeInsets.fromLTRB(m, 14, m, 0),
@@ -941,7 +882,7 @@ class _WatchPageState extends State<WatchPage> {
                           Expanded(
                             child: _action(
                               CupertinoIcons.photo_on_rectangle,
-                              'Save to Photos',
+                              'Save',
                               () async {
                                 final f = await dl.localFile(widget.video);
                                 if (f != null && mounted) {
