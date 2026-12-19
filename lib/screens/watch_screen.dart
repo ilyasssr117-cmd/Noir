@@ -35,7 +35,7 @@ class _WatchScreenState extends State<WatchScreen> {
   }
 
   Future<void> _resolve() async {
-    final res = await StreamExtractor().resolve(widget.video.url);
+    final res = await StreamExtractor.resolve(widget.video.url);
     if (!mounted) return;
     _streams = res.streams;
     _embed = res.embedUrl;
