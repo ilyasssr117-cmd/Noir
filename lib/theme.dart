@@ -41,14 +41,14 @@ abstract final class N {
 
   /// Translucent fill of every glass surface (dock, toast).
   static Color get glass =>
-      dark ? const Color(0xB30C0C0E) : const Color(0xCCF7F7F9);
+      dark ? const Color(0x59141418) : const Color(0x99F7F7F9);
 
   static const rCard = 14.0; // artwork corner
   static const rField = 12.0;
   static const dockBar = 58.0; // floating glass dock height
 
   static TextStyle get title => TextStyle(
-        fontSize: 26,
+        fontSize: 22,
         height: 1.08,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.4,
@@ -268,20 +268,21 @@ Widget navBar(BuildContext context, String title, {bool grouped = false}) {
   final top = MediaQuery.viewPaddingOf(context).top;
   return SliverPersistentHeader(
     pinned: true,
-    delegate: _NavHeader(title, grouped, top),
+    delegate: _NavHeader(title, grouped, top, N.dark),
   );
 }
 
 class _NavHeader extends SliverPersistentHeaderDelegate {
-  const _NavHeader(this.title, this.grouped, this.topInset);
+  const _NavHeader(this.title, this.grouped, this.topInset, this.dark);
   final String title;
   final bool grouped;
   final double topInset;
+  final bool dark;
 
   @override
-  double get minExtent => topInset + 50;
+  double get minExtent => topInset + 44;
   @override
-  double get maxExtent => topInset + 62;
+  double get maxExtent => topInset + 54;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
@@ -311,7 +312,7 @@ class _NavHeader extends SliverPersistentHeaderDelegate {
                 child: Text(
                   title,
                   style: TextStyle(
-                    fontSize: 26 - 5 * t,
+                    fontSize: 22 - 3 * t,
                     height: 1.1,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -0.4,
@@ -328,5 +329,8 @@ class _NavHeader extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(_NavHeader old) =>
-      title != old.title || grouped != old.grouped || topInset != old.topInset;
+      title != old.title ||
+      grouped != old.grouped ||
+      topInset != old.topInset ||
+      dark != old.dark;
 }

@@ -11,6 +11,10 @@ import 'widgets.dart';
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
+  /// Bumped after Clear Cache so the size row recomputes instead of
+  /// keeping the stale FutureBuilder snapshot.
+  static final ValueNotifier<int> _cacheTick = ValueNotifier(0);
+
   Future<void> _confirm(
     BuildContext context,
     String title,
@@ -83,7 +87,7 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.play_fill,
                       title: 'Autoplay',
-                      subtitle: 'When a video opens, and what follows',
+                      subtitle: 'When a video opens',
                       value: !store.autoplay
                           ? 'Off'
                           : store.autoplayNext
@@ -153,7 +157,7 @@ class SettingsPage extends StatelessWidget {
                     _Row(
                       icon: CupertinoIcons.waveform,
                       title: 'Haptics',
-                      subtitle: 'Vibrate on taps and long-press',
+                      subtitle: 'Vibrate on taps',
                       onTap: () => store.setHaptics(!store.haptics),
                       trailing: CupertinoSwitch(
                         activeTrackColor: N.red,
@@ -172,20 +176,22 @@ class SettingsPage extends StatelessWidget {
                       title: 'Clear Cache',
                       subtitle: 'Images and saved lists',
                       destructive: true,
-                      trailing: FutureBuilder<int>(
-                        future: cacheSizeBytes(),
-                        builder: (_, snap) => Text(
-                          snap.hasData ? formatCacheSize(snap.data!) : '',
-                          style: TextStyle(fontSize: 15, color: N.sub),
+                      trailing: ValueListenableBuilder<int>(
+                        valueListenable: _cacheTick,
+                        builder: (_, __, ___) => FutureBuilder<int>(
+                          future: cacheSizeBytes(),
+                          builder: (_, snap) => Text(
+                            snap.hasData ? formatCacheSize(snap.data!) : '',
+                            style: TextStyle(fontSize: 15, color: N.sub),
+                          ),
                         ),
                       ),
                       onTap: () async {
                         PaintingBinding.instance.imageCache.clear();
                         PaintingBinding.instance.imageCache.clearLiveImages();
                         await Search.instance.clearCache();
-                        try {
-                          await NoirImageCache.instance.emptyCache();
-                        } catch (_) {}
+                        await clearAllCaches();
+                        _cacheTick.value++;
                         if (context.mounted) {
                           toast(context, 'Cache cleared', aboveDock: true);
                         }
@@ -232,7 +238,7 @@ class SettingsPage extends StatelessWidget {
                   const Center(child: Wordmark(mark: 28)),
                   const SizedBox(height: 6),
                   Center(child: Text('Version 1.0.0', style: N.caption)),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 40),
                 ]),
               ),
             ),

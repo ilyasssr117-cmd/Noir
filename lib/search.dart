@@ -431,7 +431,8 @@ class Search {
     if (cached != null) {
       yield cached.items;
       shown = true;
-      if (cached.fresh) return;
+      // No fresh-cache shortcut: every search queries ALL 40 verified
+      // sources, cache only paints instantly while they run.
     }
 
     // 2) Network: every source at once, gate-limited, progressive.
@@ -449,11 +450,16 @@ class Search {
       return list.length > _maxResults ? list.sublist(0, _maxResults) : list;
     }
 
+    // All 40 verified sources are queried on every search (network
+    // gate only caps concurrent sockets); none is skipped.
+    var queried = 0;
     final clock = Stopwatch()..start();
     var lastYield = -1000;
     var changed = false;
-    await for (final list in Stream.fromFutures(
-        sources.map((s) => _fetch(s, query, channel, gen)))) {
+    await for (final list in Stream.fromFutures(sources.map((s) {
+      queried++;
+      return _fetch(s, query, channel, gen);
+    }))) {
       if (_stale(channel, gen)) return;
       for (final v in list) {
         if (byUrl.putIfAbsent(v.key, () => v) == v) changed = true;
@@ -465,8 +471,10 @@ class Search {
         shown = true;
         yield snapshot();
       }
-      if (byUrl.length >= _maxResults) break;
+      // No early exit at _maxResults: remaining sources still finish
+      // so every site was truly searched; snapshot caps display.
     }
+    assert(queried == sources.length);
     if (_stale(channel, gen)) return;
     final fin = snapshot();
     if (fin.isNotEmpty) {

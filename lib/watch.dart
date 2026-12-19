@@ -18,6 +18,7 @@ import 'store.dart';
 import 'streams.dart';
 import 'theme.dart';
 import 'topbar.dart';
+import 'touch.dart';
 import 'widgets.dart';
 
 /// Watch page. All controls live INSIDE the video. Quality switching
@@ -64,6 +65,8 @@ class _WatchPageState extends State<WatchPage> {
   bool _loading = true, _useEmbed = false, _failed = false, _busy = false;
   bool _controls = true;
   String? _flash;
+  bool? _flashForward;
+  int _skipTotal = 0;
   Timer? _hide, _flashTimer;
   int _lastProgressSave = 0;
   bool _advanced = false;
@@ -598,20 +601,33 @@ class _WatchPageState extends State<WatchPage> {
             // ∓10s. Fullscreen has its own button.
             onDoubleTapDown: (d) {
               final width = MediaQuery.sizeOf(context).width;
+              final forward = d.localPosition.dx >= width / 2;
               _noteSeek();
-              final label =
-                  doubleTapSeek(c, forward: d.localPosition.dx >= width / 2);
-              setState(() => _flash = label);
-              _flashTimer?.cancel();
-              _flashTimer = Timer(const Duration(milliseconds: 650), () {
-                if (mounted) setState(() => _flash = null);
+              doubleTapSeek(c, forward: forward);
+              // Indicator on the tapped half, accumulating; controls
+              // are NOT forced visible by a skip.
+              setState(() {
+                _skipTotal =
+                    accumulateSkip(_skipTotal, _flashForward, forward);
+                _flashForward = forward;
+                _flash = '${forward ? '+' : '-'}$_skipTotal' 's';
               });
-              _scheduleHide();
+              _flashTimer?.cancel();
+              _flashTimer = Timer(const Duration(milliseconds: 700), () {
+                if (mounted) {
+                  setState(() {
+                    _flash = null;
+                    _flashForward = null;
+                    _skipTotal = 0;
+                  });
+                }
+              });
             },
             onDoubleTap: () {},
           ),
         ),
-        if (_flash != null) Positioned.fill(child: SeekFlash(_flash!)),
+        if (_flash != null)
+          Positioned.fill(child: SeekFlash(_flash!, forward: _flashForward)),
         Positioned.fill(
           child: AnimatedOpacity(
             opacity: _controls ? 1 : 0,
@@ -638,6 +654,7 @@ class _WatchPageState extends State<WatchPage> {
   Widget _overlay(VideoPlayerController c) {
     return VideoControls(
       controller: c,
+      hideCenter: _flashForward != null,
       onSeek: (target) {
         _noteSeek();
         c.seekTo(target);
@@ -667,16 +684,41 @@ class _WatchPageState extends State<WatchPage> {
     );
   }
 
-  /// Action row button: glass-gray NoirButton, optional red glyph.
+  /// One compact action chip: icon over short label, single row.
+  /// Label scales down instead of truncating (Downloaded always fits).
   Widget _action(IconData icon, String label, VoidCallback onTap,
       {Color? tint}) {
-    return NoirButton(
-      label: label,
-      icon: icon,
-      iconColor: tint,
-      style: NoirButtonStyle.secondary,
-      expand: true,
-      onPressed: onTap,
+    return Pressable(
+      semanticLabel: label,
+      onTap: onTap,
+      child: Container(
+        height: 54,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        decoration: BoxDecoration(
+          color: N.fill,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: N.line, width: 0.5),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 19, color: tint ?? N.text),
+            const SizedBox(height: 3),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: N.text,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -687,6 +729,7 @@ class _WatchPageState extends State<WatchPage> {
         CupertinoIcons.checkmark_circle_fill,
         'Downloaded',
         () => toast(context, 'Already in Library.'),
+        tint: N.red,
       );
     }
     if (task == null) {
@@ -752,7 +795,15 @@ class _WatchPageState extends State<WatchPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: N.caption.copyWith(color: N.text)),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: N.caption.copyWith(
+                    color: N.text,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
                 const SizedBox(height: 7),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(2),
@@ -776,19 +827,6 @@ class _WatchPageState extends State<WatchPage> {
             )
           else ...[
             Glyph(
-              task.state == DownloadState.downloading
-                  ? CupertinoIcons.pause_fill
-                  : CupertinoIcons.play_fill,
-              size: 20,
-              color: N.text,
-              label: task.state == DownloadState.downloading
-                  ? 'Pause download'
-                  : 'Resume download',
-              onTap: () => task.state == DownloadState.downloading
-                  ? dl.pause(task)
-                  : dl.resume(task),
-            ),
-            Glyph(
               CupertinoIcons.trash,
               size: 19,
               color: N.red,
@@ -810,17 +848,7 @@ class _WatchPageState extends State<WatchPage> {
         .toList();
     return Scaffold(
       backgroundColor: N.bg,
-      appBar: NoirTopBar(
-        title: Text(
-          'NOIR',
-          style: TextStyle(
-            fontSize: 15,
-            letterSpacing: 3,
-            fontWeight: FontWeight.w800,
-            color: N.text,
-          ),
-        ),
-      ),
+      appBar: const NoirTopBar(title: Wordmark(mark: 24)),
       body: ListView(
         physics: scrollPhysics,
         padding: EdgeInsets.only(bottom: 32 + context.safe.bottom),
@@ -831,14 +859,18 @@ class _WatchPageState extends State<WatchPage> {
             child: ColoredBox(color: Colors.black, child: _surface()),
           ),
           Padding(
-            padding: EdgeInsets.fromLTRB(m, 16, m, 4),
+            padding: EdgeInsets.fromLTRB(m, 14, m, 2),
             child: Text(
               widget.video.title,
-              style: N.head.copyWith(fontSize: 19),
+              style: N.head.copyWith(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                height: 1.3,
+              ),
             ),
           ),
           Padding(
-            padding: EdgeInsets.fromLTRB(m, 14, m, 0),
+            padding: EdgeInsets.fromLTRB(m, 12, m, 0),
             child: ListenableBuilder(
               listenable: Listenable.merge([store, Downloads.instance]),
               builder: (_, __) {
@@ -867,18 +899,10 @@ class _WatchPageState extends State<WatchPage> {
                             tint: fav ? N.red : null,
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         Expanded(child: _downloadAction(task, downloaded)),
-                      ],
-                    ),
-                    if (task != null && task.isActive) ...[
-                      const SizedBox(height: 12),
-                      _downloadProgress(task),
-                    ],
-                    if (downloaded && (task == null || task.done)) ...[
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
+                        if (downloaded && (task == null || task.done)) ...[
+                          const SizedBox(width: 8),
                           Expanded(
                             child: _action(
                               CupertinoIcons.photo_on_rectangle,
@@ -891,7 +915,7 @@ class _WatchPageState extends State<WatchPage> {
                               },
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: _action(
                               CupertinoIcons.share,
@@ -906,7 +930,11 @@ class _WatchPageState extends State<WatchPage> {
                             ),
                           ),
                         ],
-                      ),
+                      ],
+                    ),
+                    if (task != null && task.isActive) ...[
+                      const SizedBox(height: 10),
+                      _downloadProgress(task),
                     ],
                   ],
                 );
@@ -914,10 +942,10 @@ class _WatchPageState extends State<WatchPage> {
             ),
           ),
           if (related.isNotEmpty) ...[
-            const SectionTitle('Up Next', top: 22, bottom: 10),
+            const SectionTitle('Up Next', top: 20, bottom: 12),
             for (final v in related.take(30))
               Padding(
-                padding: EdgeInsets.fromLTRB(m, 0, m, 16),
+                padding: EdgeInsets.fromLTRB(m, 0, m, 14),
                 child: VideoRow(video: v, related: related),
               ),
           ],

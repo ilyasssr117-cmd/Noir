@@ -1,5 +1,5 @@
 import 'package:flutter/cupertino.dart'
-    show CupertinoActivityIndicator, CupertinoSlidingSegmentedControl;
+    show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
 
 import 'glass.dart';
@@ -20,12 +20,14 @@ class NoirButton extends StatelessWidget {
     this.loading = false,
     this.expand = false,
     this.iconColor,
+    this.compact = false,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
   final Color? iconColor;
+  final bool compact;
   final NoirButtonStyle style;
   final bool loading;
   final bool expand;
@@ -43,8 +45,10 @@ class NoirButton extends StatelessWidget {
       onTap: loading ? null : onPressed,
       child: AnimatedContainer(
         duration: Motion.quick,
-        constraints: BoxConstraints(minHeight: 48 * scale.clamp(1.0, 1.3)),
-        padding: EdgeInsets.symmetric(horizontal: tertiary ? 12 : 20),
+        constraints: BoxConstraints(
+            minHeight: (compact ? 40 : 48) * scale.clamp(1.0, 1.3)),
+        padding: EdgeInsets.symmetric(
+            horizontal: tertiary ? 12 : (compact ? 14 : 20)),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(Radii.button),
@@ -57,7 +61,7 @@ class NoirButton extends StatelessWidget {
             if (loading)
               CupertinoActivityIndicator(radius: 8, color: fg)
             else if (icon != null)
-              Icon(icon, size: 20, color: iconColor ?? fg),
+              Icon(icon, size: compact ? 18 : 20, color: iconColor ?? fg),
             if ((loading || icon != null) && label.isNotEmpty)
               const SizedBox(width: 8),
             Flexible(
@@ -67,7 +71,7 @@ class NoirButton extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 16,
+                  fontSize: compact ? 14.5 : 16,
                   fontWeight: FontWeight.w600,
                   color: fg,
                 ),
@@ -239,33 +243,84 @@ class NoirSegmented<T extends Object> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final index = options.indexWhere((o) => o.$1 == value).clamp(0, options.length - 1);
+    return Container(
       width: double.infinity,
-      child: CupertinoSlidingSegmentedControl<T>(
-        groupValue: value,
-        backgroundColor: N.fill,
-        thumbColor: N.dark ? const Color(0xFF636366) : Colors.white,
-        padding: const EdgeInsets.all(3),
-        children: {
-          for (final (v, label) in options)
-            v: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: v == value ? FontWeight.w600 : FontWeight.w500,
-                  color: v == value ? N.text : N.sub,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: N.fill,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final w = c.maxWidth / options.length;
+          return SizedBox(
+            height: 32,
+            child: Stack(
+              children: [
+                // One sliding thumb, no separators between segments.
+                AnimatedPositioned(
+                  duration: reduce
+                      ? Duration.zero
+                      : const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  left: index * w,
+                  top: 0,
+                  bottom: 0,
+                  width: w,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: N.dark ? const Color(0xFF636366) : Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.18),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
+                Row(
+                  children: [
+                    for (final (v, label) in options)
+                      SizedBox(
+                        width: w,
+                        child: Pressable(
+                          semanticLabel: label,
+                          onTap: () {
+                            if (v == value) return;
+                            Haptics.play(Haptic.selection);
+                            onChanged(v);
+                          },
+                          child: Center(
+                            child: AnimatedDefaultTextStyle(
+                              duration: reduce
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 200),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: v == value
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: v == value ? N.text : N.sub,
+                              ),
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ),
-        },
-        onValueChanged: (v) {
-          if (v == null || v == value) return;
-          Haptics.play(Haptic.selection);
-          onChanged(v);
+          );
         },
       ),
     );

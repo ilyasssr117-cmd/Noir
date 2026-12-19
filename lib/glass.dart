@@ -33,7 +33,7 @@ abstract final class Glass {
   /// backdrop is sampled once. Without the lift, blurred content
   /// reads grey and washed out — the classic fake-glass look.
   static ui.ImageFilter filter(double sigma, {required bool dark}) {
-    const s = 1.35; // saturation
+    const s = 1.6; // saturation
     const lumR = 0.2126, lumG = 0.7152, lumB = 0.0722;
     final lift = dark ? 6.0 : 2.0; // brightness compensation (0-255)
     final matrix = <double>[
@@ -93,7 +93,7 @@ class GlassSurface extends StatelessWidget {
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  Colors.white.withValues(alpha: dark ? 0.12 : 0.45),
+                  Colors.white.withValues(alpha: dark ? 0.18 : 0.5),
                   Colors.white.withValues(alpha: 0.0),
                 ],
                 stops: const [0.0, 0.7],

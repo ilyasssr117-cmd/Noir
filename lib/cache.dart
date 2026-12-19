@@ -22,22 +22,55 @@ class NoirImageCache extends CacheManager with ImageCacheManager {
 
 /// Search results kept on disk so Home opens instantly with last time's
 /// videos while fresh ones load (stale-while-revalidate).
-/// Total bytes under the app cache directory (thumbnails + search
-/// cache), for the Settings storage row. Bounded walk.
+/// Bytes this app's caches actually own: thumbnail cache + search
+/// lists. Scoped to those directories (in both cache and temp, where
+/// flutter_cache_manager may place its store) so the Settings number
+/// is exactly what Clear Cache can delete, not unrelated system files.
+Future<List<Directory>> _cacheDirs() async {
+  final dirs = <Directory>[];
+  for (final base in [
+    await getApplicationCacheDirectory(),
+    await getTemporaryDirectory(),
+  ]) {
+    dirs.add(Directory('${base.path}/noirThumbs'));
+    dirs.add(Directory('${base.path}/noir_search'));
+  }
+  return dirs;
+}
+
 Future<int> cacheSizeBytes() async {
   try {
-    final base = await getApplicationCacheDirectory();
     var total = 0, seen = 0;
-    await for (final e in base.list(recursive: true, followLinks: false)) {
-      if (e is File) {
-        total += await e.length();
-        if (++seen > 2000) break;
+    for (final d in await _cacheDirs()) {
+      if (!await d.exists()) continue;
+      await for (final e in d.list(recursive: true, followLinks: false)) {
+        if (e is File) {
+          total += await e.length();
+          if (++seen > 4000) return total;
+        }
       }
     }
     return total;
   } catch (_) {
     return 0;
   }
+}
+
+/// Delete thumbnail + search caches and return the size that remains,
+/// so Settings can show the refreshed number immediately.
+Future<int> clearAllCaches() async {
+  try {
+    await NoirImageCache.instance.emptyCache();
+  } catch (_) {}
+  await DiskCache.clear();
+  // emptyCache can leave its metadata store behind; remove the owned
+  // directories outright so nothing countable survives.
+  try {
+    for (final d in await _cacheDirs()) {
+      if (await d.exists()) await d.delete(recursive: true);
+    }
+  } catch (_) {}
+  return cacheSizeBytes();
 }
 
 String formatCacheSize(int bytes) {
@@ -51,7 +84,8 @@ abstract final class DiskCache {
   static const _maxFiles = 24;
 
   static Future<Directory?> _root() async {
-    if (_dir != null) return _dir;
+    // Clear Cache deletes the directory; recreate on next use.
+    if (_dir != null && await _dir!.exists()) return _dir;
     try {
       final base = await getApplicationCacheDirectory();
       final d = Directory('${base.path}/noir_search');

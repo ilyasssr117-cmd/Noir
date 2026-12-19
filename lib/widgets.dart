@@ -282,7 +282,20 @@ class SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding:
             EdgeInsets.fromLTRB(context.margin, top, context.margin, bottom),
-        child: Text(text, style: N.head),
+        child: Row(
+          children: [
+            Container(
+              width: 3,
+              height: 16,
+              decoration: BoxDecoration(
+                color: N.red,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(text, style: N.head),
+          ],
+        ),
       );
 }
 
@@ -329,53 +342,12 @@ class VideoCard extends StatelessWidget {
     );
   }
 
-  /// Secondary actions live here, not as overlays on every thumbnail:
-  /// a dense grid of heart buttons is visual noise and 44pt targets
-  /// squeezed into 30pt circles.
-  Future<void> _menu(BuildContext context) async {
-    final store = Store.instance;
-    final fav = store.isFav(video);
-    final action = await showCupertinoModalPopup<String>(
-      context: context,
-      builder: (c) => CupertinoActionSheet(
-        title: Text(
-          video.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(c, 'play'),
-            child: const Text('Play'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(c, 'fav'),
-            child: Text(fav ? 'Remove from Favorites' : 'Add to Favorites'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(c),
-          child: const Text('Cancel'),
-        ),
-      ),
-    );
-    if (!context.mounted) return;
-    if (action == 'play') _open(context);
-    if (action == 'fav') {
-      if (store.haptics) HapticFeedback.lightImpact();
-      store.toggleFav(video);
-      toast(context, fav ? 'Removed from Favorites' : 'Added to Favorites',
-          aboveDock: true);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final store = Store.instance;
     return Tap(
       pressedOpacity: 0.7,
       onTap: () => _open(context),
-      onLongPress: () => _menu(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -510,7 +482,7 @@ class VideoRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 148,
+            width: 128,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(N.rCard),
               child: AspectRatio(
@@ -535,9 +507,9 @@ class VideoRow extends StatelessWidget {
               padding: const EdgeInsets.only(top: 1),
               child: Text(
                 video.title,
-                maxLines: 3,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: N.card,
+                style: N.card.copyWith(fontSize: 13.5, height: 1.25),
               ),
             ),
           ),

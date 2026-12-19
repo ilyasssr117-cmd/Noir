@@ -12,9 +12,10 @@ enum NoirTab { home, search, library, settings }
 const double kDockPadding = 5;
 const double kDockMinimizedHeight = 48;
 
-/// Floating glass tab bar. A glass indicator slides under the selected tab;
-/// press and hold, then drag across to scrub between tabs. Shrinks to icons
-/// only while a feed scrolls (iOS 26 style).
+/// Floating glass tab bar. A glass indicator slides under the selected
+/// tab; put a finger down and drag across — selection follows the
+/// finger, release selects. Shrinks to icons only while a feed
+/// scrolls (iOS 26 style).
 class NoirDock extends StatefulWidget {
   const NoirDock({
     super.key,
@@ -53,17 +54,17 @@ class _NoirDockState extends State<NoirDock> {
 
   double _itemWidth(RenderBox bar) => bar.size.width / _tabs.length;
 
-  void _beginDrag(NoirTab tab) {
+  void _beginDrag(Offset global) {
     final bar = _barKey.currentContext?.findRenderObject() as RenderBox?;
     if (bar == null || !bar.hasSize) return;
+    final local = bar.globalToLocal(global);
     final w = _itemWidth(bar);
-    final i = _tabs.indexWhere((t) => t.tab == tab);
+    final index = (local.dx / w).floor().clamp(0, _tabs.length - 1).toInt();
     setState(() {
       _dragging = true;
-      _hovered = tab;
-      _dragLeft = i * w;
+      _hovered = _tabs[index].tab;
+      _dragLeft = (local.dx - w / 2).clamp(0.0, bar.size.width - w).toDouble();
     });
-    Haptics.play(Haptic.medium);
   }
 
   void _updateDrag(Offset global) {
@@ -128,7 +129,13 @@ class _NoirDockState extends State<NoirDock> {
                     padding: const EdgeInsets.symmetric(horizontal: 2),
                     child: const _Indicator(),
                   );
-                  return SizedBox(
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onPanStart: (d) => _beginDrag(d.globalPosition),
+                    onPanUpdate: (d) => _updateDrag(d.globalPosition),
+                    onPanEnd: (_) => _endDrag(),
+                    onPanCancel: _endDrag,
+                    child: SizedBox(
                     key: _barKey,
                     height: c.maxHeight,
                     child: Stack(
@@ -169,14 +176,12 @@ class _NoirDockState extends State<NoirDock> {
                                     Haptics.play(Haptic.selection);
                                     widget.onSelect(t.tab);
                                   },
-                                  onLongPressStart: () => _beginDrag(t.tab),
-                                  onLongPressMove: _updateDrag,
-                                  onLongPressEnd: _endDrag,
                                 ),
                               ),
                           ],
                         ),
                       ],
+                    ),
                     ),
                   );
                 },
@@ -217,9 +222,6 @@ class _Item extends StatelessWidget {
     required this.height,
     required this.compact,
     required this.onTap,
-    required this.onLongPressStart,
-    required this.onLongPressMove,
-    required this.onLongPressEnd,
   });
 
   final IconData icon;
@@ -228,9 +230,6 @@ class _Item extends StatelessWidget {
   final double height;
   final bool compact;
   final VoidCallback onTap;
-  final VoidCallback onLongPressStart;
-  final ValueChanged<Offset> onLongPressMove;
-  final VoidCallback onLongPressEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -243,9 +242,6 @@ class _Item extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        onLongPressStart: (_) => onLongPressStart(),
-        onLongPressMoveUpdate: (d) => onLongPressMove(d.globalPosition),
-        onLongPressEnd: (_) => onLongPressEnd(),
         child: SizedBox(
           height: height,
           child: Column(

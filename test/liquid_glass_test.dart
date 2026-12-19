@@ -1,7 +1,8 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/cupertino.dart' show CupertinoActionSheet, CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noir/buttons.dart';
+import 'package:noir/dock.dart';
 import 'package:noir/glass.dart';
 import 'package:noir/models.dart';
 import 'package:noir/settings.dart';
@@ -15,6 +16,7 @@ Widget _wrap(Widget child, {bool highContrast = false, double scale = 1}) {
     theme: noirTheme(Brightness.dark),
     home: MediaQuery(
       data: MediaQueryData(
+        size: const Size(390, 844),
         highContrast: highContrast,
         textScaler: TextScaler.linear(scale),
       ),
@@ -89,7 +91,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('cards carry no heart overlay; long-press offers Favorite',
+  testWidgets('cards carry no heart overlay; long-press does nothing',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -111,13 +113,10 @@ void main() {
     expect(find.byIcon(CupertinoIcons.heart_fill), findsNothing);
     await tester.longPress(find.byType(VideoCard));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('Add to Favorites'), findsOneWidget);
-    expect(find.text('Play'), findsOneWidget);
-    await tester.tap(find.text('Add to Favorites'));
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(Store.instance.isFav(video), isTrue);
-    Store.instance.toggleFav(video);
-    // Let the toast timer finish.
+    // No context menu: Favorite lives on the watch page only.
+    expect(find.text('Add to Favorites'), findsNothing);
+    expect(find.byType(CupertinoActionSheet), findsNothing);
+    expect(Store.instance.isFav(video), isFalse);
     await tester.pump(const Duration(seconds: 3));
   });
 
@@ -203,5 +202,35 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dock: finger drag across selects, no long-press',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    NoirTab? picked;
+    await tester.pumpWidget(_wrap(
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: NoirDock(
+          selected: NoirTab.home,
+          onSelect: (t) => picked = t,
+        ),
+      ),
+    ));
+    await tester.pump();
+    final dock = find.byType(NoirDock);
+    final rect = tester.getRect(dock);
+    // Put finger on Home, slide to Settings, release.
+    final gesture = await tester.startGesture(
+        Offset(rect.left + 60, rect.center.dy));
+    for (var i = 1; i <= 10; i++) {
+      await gesture.moveBy(const Offset(27, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await gesture.up();
+    await tester.pump();
+    expect(picked, NoirTab.settings);
   });
 }

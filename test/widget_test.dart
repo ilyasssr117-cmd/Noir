@@ -408,12 +408,12 @@ void main() {
     var rect = tester.getRect(find.text('Home').first);
     expect(rect.top, greaterThanOrEqualTo(59),
         reason: 'Home title clipped by safe area: $rect');
-    expect(rect.height, greaterThan(24));
+    expect(rect.height, greaterThan(20));
     await _tapTab(tester, 3);
     rect = tester.getRect(find.text('Settings').first);
     expect(rect.top, greaterThanOrEqualTo(59),
         reason: 'Settings title clipped by safe area: $rect');
-    expect(rect.height, greaterThan(24));
+    expect(rect.height, greaterThan(20));
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 1));
   });
