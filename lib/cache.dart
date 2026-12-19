@@ -10,13 +10,13 @@ import 'models.dart';
 /// 1280px poster is not decoded again and again at full size.
 class NoirImageCache extends CacheManager with ImageCacheManager {
   NoirImageCache._()
-    : super(
-        Config(
-          'noirThumbs',
-          stalePeriod: const Duration(days: 14),
-          maxNrOfCacheObjects: 600,
-        ),
-      );
+      : super(
+          Config(
+            'noirThumbs',
+            stalePeriod: const Duration(days: 14),
+            maxNrOfCacheObjects: 600,
+          ),
+        );
   static final NoirImageCache instance = NoirImageCache._();
 }
 

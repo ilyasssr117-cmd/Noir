@@ -1,7 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-import 'buttons.dart';
 import 'cache.dart';
 import 'search.dart';
 import 'store.dart';
@@ -11,11 +10,6 @@ import 'widgets.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
-
-  static const _green = Color(0xFF30D158);
-  static const _blue = Color(0xFF0A84FF);
-  static const _orange = Color(0xFFFF9F0A);
-  static const _gray = Color(0xFF8E8E93);
 
   Future<void> _confirm(
     BuildContext context,
@@ -62,25 +56,29 @@ class SettingsPage extends StatelessWidget {
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
                   _Group('Appearance', [
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: NoirSegmented<String>(
-                        value: store.themeMode,
-                        options: const [
-                          ('system', 'System'),
-                          ('dark', 'Dark'),
-                          ('light', 'Light'),
-                        ],
-                        onChanged: store.setThemeMode,
-                      ),
+                    _Row(
+                      icon: CupertinoIcons.circle_lefthalf_fill,
+                      title: 'Appearance',
+                      value: _cap(store.themeMode),
+                      onTap: () async {
+                        final v = await showPicker<String>(
+                          context,
+                          title: 'Appearance',
+                          selected: store.themeMode,
+                          options: const [
+                            ('system', 'System'),
+                            ('dark', 'Dark'),
+                            ('light', 'Light'),
+                          ],
+                        );
+                        if (v != null) store.setThemeMode(v);
+                      },
                     ),
                   ]),
                   _Group('Playback', [
                     _Row(
                       icon: CupertinoIcons.play_fill,
-                      tint: _green,
                       title: 'Autoplay',
-                      subtitle: 'Start playing when a video opens',
                       onTap: () => store.setAutoplay(!store.autoplay),
                       trailing: CupertinoSwitch(
                         value: store.autoplay,
@@ -92,9 +90,7 @@ class SettingsPage extends StatelessWidget {
                     ),
                     _Row(
                       icon: CupertinoIcons.forward_end_fill,
-                      tint: _green,
                       title: 'Autoplay Next',
-                      subtitle: 'Continue with the next video',
                       onTap: () => store.setAutoplayNext(!store.autoplayNext),
                       trailing: CupertinoSwitch(
                         value: store.autoplayNext,
@@ -106,34 +102,46 @@ class SettingsPage extends StatelessWidget {
                     ),
                     _Row(
                       icon: CupertinoIcons.slider_horizontal_3,
-                      tint: _blue,
                       title: 'Quality',
                       value: _cap(store.quality),
-                      cycles: true,
-                      onTap: () {
-                        const order = ['auto', 'high', 'low'];
-                        store.setQuality(
-                          order[(order.indexOf(store.quality) + 1) % 3],
+                      onTap: () async {
+                        final v = await showPicker<String>(
+                          context,
+                          title: 'Quality',
+                          selected: store.quality,
+                          options: const [
+                            ('auto', 'Auto'),
+                            ('high', 'High'),
+                            ('low', 'Low'),
+                          ],
                         );
+                        if (v != null) store.setQuality(v);
                       },
                     ),
                     _Row(
                       icon: CupertinoIcons.speedometer,
-                      tint: _orange,
                       title: 'Speed',
                       value: '${store.speed}x',
-                      cycles: true,
-                      onTap: () {
-                        const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
-                        final i = speeds.indexWhere((s) => s == store.speed);
-                        store.setSpeed(speeds[(i + 1) % speeds.length]);
+                      onTap: () async {
+                        final v = await showPicker<double>(
+                          context,
+                          title: 'Speed',
+                          selected: store.speed,
+                          options: const [
+                            (0.5, '0.5x'),
+                            (0.75, '0.75x'),
+                            (1.0, '1x'),
+                            (1.25, '1.25x'),
+                            (1.5, '1.5x'),
+                            (2.0, '2x'),
+                          ],
+                        );
+                        if (v != null) store.setSpeed(v);
                       },
                     ),
                     _Row(
                       icon: CupertinoIcons.waveform,
-                      tint: N.red,
                       title: 'Haptics',
-                      subtitle: 'Vibrate on taps and long-press',
                       onTap: () => store.setHaptics(!store.haptics),
                       trailing: CupertinoSwitch(
                         value: store.haptics,
@@ -147,8 +155,8 @@ class SettingsPage extends StatelessWidget {
                   _Group('Storage', [
                     _Row(
                       icon: CupertinoIcons.trash,
-                      tint: _gray,
                       title: 'Clear Cache',
+                      destructive: true,
                       onTap: () async {
                         PaintingBinding.instance.imageCache.clear();
                         PaintingBinding.instance.imageCache.clearLiveImages();
@@ -163,8 +171,8 @@ class SettingsPage extends StatelessWidget {
                     ),
                     _Row(
                       icon: CupertinoIcons.search,
-                      tint: _gray,
                       title: 'Clear Search History',
+                      destructive: true,
                       value: '${store.searches.length}',
                       onTap: () => _confirm(
                         context,
@@ -174,8 +182,8 @@ class SettingsPage extends StatelessWidget {
                     ),
                     _Row(
                       icon: CupertinoIcons.clock,
-                      tint: N.red,
                       title: 'Clear Watch History',
+                      destructive: true,
                       value: '${store.history.length}',
                       onTap: () => _confirm(
                         context,
@@ -185,8 +193,8 @@ class SettingsPage extends StatelessWidget {
                     ),
                     _Row(
                       icon: CupertinoIcons.heart,
-                      tint: N.red,
                       title: 'Clear Favorites',
+                      destructive: true,
                       value: '${store.favorites.length}',
                       onTap: () => _confirm(
                         context,
@@ -226,7 +234,7 @@ class _Group extends StatelessWidget {
       rows.add(children[i]);
     }
     return Padding(
-      padding: const EdgeInsets.only(bottom: 22),
+      padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -261,23 +269,22 @@ class _Group extends StatelessWidget {
 class _Row extends StatelessWidget {
   const _Row({
     required this.icon,
-    required this.tint,
     required this.title,
-    this.subtitle,
     this.value,
     this.trailing,
     this.onTap,
-    this.cycles = false,
+    this.destructive = false,
   });
 
   final IconData icon;
-  final Color tint;
   final String title;
-  final String? subtitle;
   final String? value;
   final Widget? trailing;
   final VoidCallback? onTap;
-  final bool cycles;
+
+  /// Red is reserved for destructive rows; everything else is
+  /// black/white/grey.
+  final bool destructive;
 
   @override
   Widget build(BuildContext context) {
@@ -287,17 +294,21 @@ class _Row extends StatelessWidget {
       haptic: Haptic.selection,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         child: Row(
           children: [
             Container(
-              width: 32,
-              height: 32,
+              width: 30,
+              height: 30,
               decoration: BoxDecoration(
-                color: tint.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(10),
+                color: N.fill,
+                borderRadius: BorderRadius.circular(8),
               ),
-              child: Icon(icon, size: 18, color: tint),
+              child: Icon(
+                icon,
+                size: 17,
+                color: destructive ? N.red : N.text,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -305,10 +316,6 @@ class _Row extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(title, style: N.label.copyWith(fontSize: 16)),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 2),
-                    Text(subtitle!, style: N.caption),
-                  ],
                 ],
               ),
             ),
@@ -320,9 +327,7 @@ class _Row extends StatelessWidget {
               trailing!
             else if (onTap != null)
               Icon(
-                cycles
-                    ? CupertinoIcons.chevron_up_chevron_down
-                    : CupertinoIcons.chevron_right,
+                CupertinoIcons.chevron_right,
                 size: 14,
                 color: N.faint,
               ),

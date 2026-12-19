@@ -217,7 +217,21 @@ Future<T?> showPicker<T>(
           CupertinoActionSheetAction(
             isDefaultAction: v == selected,
             onPressed: () => Navigator.pop(c, v),
-            child: Text(label),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                // Checkmark slot keeps labels centered whether or
+                // not this row is the current value.
+                SizedBox(
+                  width: 28,
+                  child: v == selected
+                      ? const Icon(CupertinoIcons.checkmark, size: 18)
+                      : null,
+                ),
+                Text(label),
+                const SizedBox(width: 28),
+              ],
+            ),
           ),
       ],
       cancelButton: CupertinoActionSheetAction(
@@ -253,7 +267,7 @@ class DurationBadge extends StatelessWidget {
 
 /// Section heading: 22pt bold, like Apple Music / App Store shelves.
 class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.text, {super.key, this.top = 24, this.bottom = 12});
+  const SectionTitle(this.text, {super.key, this.top = 18, this.bottom = 10});
   final String text;
   final double top, bottom;
   @override
@@ -275,7 +289,7 @@ double cellHeight(BuildContext context, double w) =>
 
 /// Grid delegate with a fixed cell height that follows width and text scale.
 SliverGridDelegate videoGridDelegate(BuildContext context) {
-  const gap = 14.0;
+  const gap = 12.0;
   final inner = MediaQuery.sizeOf(context).width - context.margin * 2;
   final cols = inner >= 900
       ? 4
@@ -285,7 +299,7 @@ SliverGridDelegate videoGridDelegate(BuildContext context) {
   final cellW = (inner - gap * (cols - 1)) / cols;
   return SliverGridDelegateWithFixedCrossAxisCount(
     crossAxisCount: cols,
-    mainAxisSpacing: 20,
+    mainAxisSpacing: 18,
     crossAxisSpacing: gap,
     mainAxisExtent: cellHeight(context, cellW),
   );

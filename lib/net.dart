@@ -8,13 +8,77 @@ const kUA =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 '
     '(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 
-/// Referer is ALWAYS sent.
-Map<String, String> headers(String referer) => {
-  'User-Agent': kUA,
-  'Referer': referer.isEmpty ? 'https://www.google.com/' : referer,
-  'Accept': 'text/html,application/xhtml+xml,application/json,*/*',
-  'Accept-Language': 'en-US,en;q=0.9',
-};
+/// Cookie jar. Many CDNs bind the stream URL to the session cookie set
+/// by the search/watch page: without it the same URL 403s, with it the
+/// Range request returns 206 (measured). Dart http keeps no jar, so we
+/// capture Set-Cookie per host and replay it for that host family.
+final Map<String, Map<String, String>> _cookies = {};
+
+void _captureCookies(String url, Map<String, String> respHeaders) {
+  final raw = respHeaders['set-cookie'];
+  if (raw == null || raw.isEmpty) return;
+  final host = Uri.tryParse(url)?.host ?? '';
+  if (host.isEmpty) return;
+  final jar = _cookies.putIfAbsent(host, () => {});
+  // Joined header: name=value pairs separated by commas, but expires=
+  // also contains a comma. Match name=value where name is a token and
+  // skip known attributes.
+  const attrs = {
+    'expires',
+    'max-age',
+    'path',
+    'domain',
+    'samesite',
+    'secure',
+    'httponly',
+    'priority',
+    'partitioned',
+  };
+  for (final m in RegExp(r'([A-Za-z0-9_\-\.]+)=([^;,]*)').allMatches(raw)) {
+    final name = m.group(1)!;
+    if (attrs.contains(name.toLowerCase())) continue;
+    jar[name] = m.group(2)!.trim();
+  }
+}
+
+String? cookieHeaderFor(String url) {
+  final host = Uri.tryParse(url)?.host ?? '';
+  if (host.isEmpty) return null;
+  final pairs = <String, String>{};
+  _cookies.forEach((cookieHost, jar) {
+    if (host == cookieHost ||
+        host.endsWith('.$cookieHost') ||
+        cookieHost.endsWith('.$host')) {
+      pairs.addAll(jar);
+    }
+  });
+  if (pairs.isEmpty) return null;
+  return pairs.entries.map((e) => '${e.key}=${e.value}').join('; ');
+}
+
+/// Referer is ALWAYS sent. When [forUrl] is given, session cookies for
+/// that host ride along too (stream CDNs require them).
+Map<String, String> headers(String referer, {String? forUrl}) {
+  final cookie = forUrl == null ? null : cookieHeaderFor(forUrl);
+  return {
+    'User-Agent': kUA,
+    'Referer': referer.isEmpty ? 'https://www.google.com/' : referer,
+    'Accept': 'text/html,application/xhtml+xml,application/json,*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    if (cookie != null) 'Cookie': cookie,
+  };
+}
+
+/// Instrumentation: how many real network requests left the app, by
+/// kind. Tests assert rebuilds/ticks add zero.
+abstract final class NetStats {
+  static int pageGets = 0;
+  static int probes = 0;
+  static void reset() {
+    pageGets = 0;
+    probes = 0;
+  }
+}
 
 /// One shared client: connections are kept alive and reused, so repeated
 /// requests to the same host skip the TCP/TLS handshake.
@@ -63,9 +127,11 @@ Future<http.Response?> get(
   await _pageGate.acquire();
   try {
     if (cancelled?.call() ?? false) return null;
+    NetStats.pageGets++;
     final req = http.Request('GET', Uri.parse(url))
-      ..headers.addAll(headers(referer.isEmpty ? url : referer));
+      ..headers.addAll(headers(referer.isEmpty ? url : referer, forUrl: url));
     final resp = await _client.send(req).timeout(timeout);
+    _captureCookies(url, resp.headers);
     if (resp.statusCode < 200 || resp.statusCode >= 400) {
       await resp.stream.drain<void>().catchError((_) {});
       return null;
@@ -84,17 +150,83 @@ Future<http.Response?> get(
   }
 }
 
+/// POST a JSON body (per-site player APIs: leakporner kau, vidara).
+/// Same gate, cookie jar and referer rules as [get].
+Future<http.Response?> postJson(
+  String url,
+  Map<String, dynamic> body, {
+  String referer = '',
+  Map<String, String> extraHeaders = const {},
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  await _pageGate.acquire();
+  try {
+    NetStats.pageGets++;
+    final req = http.Request('POST', Uri.parse(url))
+      ..headers.addAll({
+        ...headers(referer.isEmpty ? url : referer, forUrl: url),
+        'Content-Type': 'application/json',
+        ...extraHeaders,
+      })
+      ..body = jsonEncode(body);
+    final resp = await _client.send(req).timeout(timeout);
+    _captureCookies(url, resp.headers);
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in resp.stream.timeout(timeout)) {
+      out.add(chunk);
+      if (out.length >= _maxBody) break;
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 400) return null;
+    return http.Response(
+      utf8.decode(out.takeBytes(), allowMalformed: true),
+      resp.statusCode,
+      headers: resp.headers,
+    );
+  } catch (_) {
+    return null;
+  } finally {
+    _pageGate.release();
+  }
+}
+
 /// Validate a stream URL without downloading it: HEAD first, then a
 /// 1-byte Range GET. Returns (ok, contentType, totalBytes).
+final Map<String, ({bool ok, String type, int bytes})> _probeCache = {};
+final Map<String, Future<({bool ok, String type, int bytes})>> _probeFlight =
+    {};
+
+/// Probe results are cached and in-flight probes deduped: the same
+/// stream URL is never re-requested by probing (Reqable showed the
+/// final URL hit 10+ times; probing + init + retries stacked up).
 Future<({bool ok, String type, int bytes})> probe(
   String url,
   String referer,
+) {
+  final hit = _probeCache[url];
+  if (hit != null) return Future.value(hit);
+  return _probeFlight.putIfAbsent(url, () async {
+    try {
+      final r = await _probe(url, referer);
+      _probeCache[url] = r;
+      if (_probeCache.length > 200) _probeCache.remove(_probeCache.keys.first);
+      return r;
+    } finally {
+      _probeFlight.remove(url);
+    }
+  });
+}
+
+Future<({bool ok, String type, int bytes})> _probe(
+  String url,
+  String referer,
 ) async {
-  final h = headers(referer);
+  NetStats.probes++;
+  final h = headers(referer, forUrl: url);
   try {
     final r = await _client
         .head(Uri.parse(url), headers: h)
         .timeout(const Duration(seconds: 6));
+    _captureCookies(url, r.headers);
     final type = (r.headers['content-type'] ?? '').toLowerCase();
     final len = int.tryParse(r.headers['content-length'] ?? '') ?? 0;
     if (r.statusCode >= 200 && r.statusCode < 400 && _isVideoType(type, url)) {
@@ -114,9 +246,9 @@ Future<({bool ok, String type, int bytes})> probe(
     final m = RegExp(r'/(\d+)').firstMatch(range);
     if (m != null) total = int.parse(m.group(1)!);
     await r.stream.drain<void>().timeout(
-      const Duration(seconds: 3),
-      onTimeout: () {},
-    );
+          const Duration(seconds: 3),
+          onTimeout: () {},
+        );
     final ok =
         (r.statusCode == 200 || r.statusCode == 206) && _isVideoType(type, url);
     return (ok: ok, type: type, bytes: total);

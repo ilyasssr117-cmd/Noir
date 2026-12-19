@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoSwitch;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noir/main.dart';
@@ -39,6 +40,12 @@ Future<void> _tapTab(WidgetTester tester, int i) async {
   await tester.tapAt(_dockItem(i));
   // Dock indicator animates 230ms; page switch itself is instant.
   await tester.pump(const Duration(milliseconds: 300));
+}
+
+Future<void> _pumpSheet(WidgetTester tester) async {
+  for (var i = 0; i < 12; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 void main() {
@@ -115,8 +122,14 @@ void main() {
     expect(N.dark, isTrue);
     expect(settingsBg(), const Color(0xFF000000));
 
-    await tester.tap(find.text('Light'));
-    await tester.pump(const Duration(milliseconds: 600));
+    Future<void> pickAppearance(String label) async {
+      await tester.tap(find.text('Appearance').last);
+      await _pumpSheet(tester);
+      await tester.tap(find.text(label).last);
+      await _pumpSheet(tester);
+    }
+
+    await pickAppearance('Light');
     expect(Store.instance.themeMode, 'light');
     expect(N.dark, isFalse, reason: 'Light selected must mean light UI');
     expect(settingsBg(), const Color(0xFFF2F2F7));
@@ -125,16 +138,14 @@ void main() {
       Brightness.light,
     );
 
-    await tester.tap(find.text('Dark'));
-    await tester.pump(const Duration(milliseconds: 600));
+    await pickAppearance('Dark');
     expect(Store.instance.themeMode, 'dark');
     expect(N.dark, isTrue, reason: 'Dark selected must mean dark UI');
     expect(settingsBg(), const Color(0xFF000000));
 
     // System follows the platform brightness both ways.
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
-    await tester.tap(find.text('System'));
-    await tester.pump(const Duration(milliseconds: 600));
+    await pickAppearance('System');
     expect(N.dark, isFalse);
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     await tester.pump(const Duration(milliseconds: 600));
@@ -306,16 +317,34 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(Store.instance.haptics, isFalse);
 
-    // Quality and Speed cycle through real values.
+    // Appearance, Quality and Speed open a popup picker; choosing a
+    // value applies it, and the current value carries a checkmark.
+    await tester.tap(find.text('Appearance').last);
+    await _pumpSheet(tester);
+    expect(find.byIcon(CupertinoIcons.checkmark), findsOneWidget);
+    await tester.tap(find.text('Dark').last);
+    await _pumpSheet(tester);
+    expect(Store.instance.themeMode, 'dark');
+    await tester.ensureVisible(find.text('Quality'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Quality'));
-    await tester.pump(const Duration(milliseconds: 600));
+    await _pumpSheet(tester);
+    await tester.tap(find.text('High').last);
+    await _pumpSheet(tester);
     expect(Store.instance.quality, 'high');
+    await tester.ensureVisible(find.text('Speed'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Speed'));
-    await tester.pump(const Duration(milliseconds: 600));
+    await _pumpSheet(tester);
+    await tester.tap(find.text('1.25x').last);
+    await _pumpSheet(tester);
     expect(Store.instance.speed, 1.25);
 
     // Scroll to Storage; dock must not cover the last rows.
-    await tester.drag(find.byType(SettingsPage), const Offset(0, -500));
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Clear Search History')),
+      alignment: 0.5,
+    );
     await tester.pump(const Duration(milliseconds: 600));
 
     await tester.tap(find.text('Clear Search History'));
@@ -351,7 +380,7 @@ void main() {
     expect(tester.takeException(), isNull);
     // Last storage row must be reachable above the dock.
     final row = tester.getRect(find.text('Clear Favorites'));
-    expect(row.bottom, lessThan(844 - 62));
+    expect(row.bottom, lessThan(844 - 58));
     await tester.pump(const Duration(seconds: 1));
   });
 }

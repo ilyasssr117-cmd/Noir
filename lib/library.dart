@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 
 import 'buttons.dart';
 import 'download.dart';
+import 'models.dart';
+import 'save.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'watch.dart';
 import 'widgets.dart';
 
 class LibraryPage extends StatefulWidget {
@@ -15,6 +18,7 @@ class LibraryPage extends StatefulWidget {
 
 class _LibraryPageState extends State<LibraryPage> {
   int _tab = 0; // 0 favorites, 1 history, 2 downloads
+  final Set<String> _deleting = {};
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +28,7 @@ class _LibraryPageState extends State<LibraryPage> {
     return ListenableBuilder(
       listenable: Listenable.merge([store, dl]),
       builder: (_, __) {
-        final active = dl.tasks.where((t) => !t.done).toList();
+        final active = dl.tasks.where((t) => t.isActive).toList();
         final list = _tab == 0 ? store.favorites : store.history;
         final empty = _tab == 2
             ? active.isEmpty && store.downloads.isEmpty
@@ -52,55 +56,397 @@ class _LibraryPageState extends State<LibraryPage> {
             ),
             if (empty)
               SliverFillRemaining(hasScrollBody: false, child: _empty())
-            else ...[
-              if (_tab == 2 && active.isNotEmpty)
-                SliverList(
+            else if (_tab == 2)
+              SliverPadding(
+                padding: EdgeInsets.only(bottom: context.dockInset),
+                sliver: SliverList(
                   delegate: SliverChildListDelegate([
-                    for (final t in active)
-                      ListTile(
-                        onTap: t.failed
-                            ? () => Downloads.instance.download(t.video)
-                            : null,
-                        contentPadding: EdgeInsets.symmetric(horizontal: m),
-                        leading: Icon(
-                          t.failed
-                              ? CupertinoIcons.exclamationmark_circle
-                              : CupertinoIcons.arrow_down_circle,
-                          color: N.red,
-                        ),
-                        title: Text(
+                    for (final t in active) _activeRow(t, m),
+                    for (final v in store.downloads) _completedRow(v, m),
+                  ]),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: EdgeInsets.only(bottom: context.dockInset),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate([
+                    for (final v in list) _libraryRow(v, m),
+                  ]),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Downloading / paused / failed: status, progress, and 44pt
+  /// pause-resume-retry + cancel controls. Tapping a paused or failed
+  /// row also resumes it.
+  Widget _activeRow(DownloadTask t, double m) {
+    final dl = Downloads.instance;
+    final percent = (t.progress * 100).floor();
+    final size = t.totalBytes > 0
+        ? '${DownloadEngine.formatBytes(t.receivedBytes)} of '
+            '${DownloadEngine.formatBytes(t.totalBytes)}'
+        : DownloadEngine.formatBytes(t.receivedBytes);
+    final speed = t.speedLabel.isEmpty ? '' : ' · ${t.speedLabel}';
+    final eta = t.etaSeconds == null
+        ? ''
+        : ' · ${t.etaSeconds! >= 60 ? '${(t.etaSeconds! / 60).ceil()} min left' : '${t.etaSeconds}s left'}';
+    final status = switch (t.state) {
+      DownloadState.downloading => t.totalBytes > 0
+          ? 'Downloading · $percent% · $size$speed$eta'
+          : 'Downloading · $size$speed',
+      DownloadState.paused =>
+        t.totalBytes > 0 ? 'Paused · $percent% · $size' : 'Paused · $size',
+      DownloadState.failed =>
+        'Failed${t.error == null ? '' : ' · ${t.error}'} · $size kept',
+      _ => size,
+    };
+    final icon = switch (t.state) {
+      DownloadState.failed => CupertinoIcons.exclamationmark_circle,
+      DownloadState.paused => CupertinoIcons.pause_circle,
+      _ => CupertinoIcons.arrow_down_circle,
+    };
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: m, vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Tap(
+              pressedOpacity: 0.7,
+              onTap: t.stopping || t.state == DownloadState.downloading
+                  ? null
+                  : () => dl.resume(t),
+              child: Row(
+                children: [
+                  Icon(icon, color: N.red, size: 26),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
                           t.video.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: N.label,
                         ),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: t.failed
-                              ? Text('Download failed — tap to retry',
-                                  style: N.caption)
-                              : ClipRRect(
-                                  borderRadius: BorderRadius.circular(2),
-                                  child: LinearProgressIndicator(
-                                    value: t.progress > 0 ? t.progress : null,
-                                    minHeight: 3,
-                                    color: N.red,
-                                    backgroundColor: N.fill,
-                                  ),
-                                ),
+                        const SizedBox(height: 3),
+                        Text(
+                          status,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: N.caption,
+                        ),
+                        if (t.notice != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            t.notice!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: N.caption,
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(2),
+                          child: LinearProgressIndicator(
+                            value: t.totalBytes > 0
+                                ? t.progress
+                                : (t.state == DownloadState.downloading
+                                    ? null
+                                    : 0),
+                            minHeight: 3,
+                            color: t.state == DownloadState.paused ||
+                                    t.state == DownloadState.failed
+                                ? N.faint
+                                : N.red,
+                            backgroundColor: N.fill,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (t.stopping)
+            const SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(child: CupertinoActivityIndicator(radius: 9)),
+            )
+          else ...[
+            Glyph(
+              switch (t.state) {
+                DownloadState.downloading => CupertinoIcons.pause_fill,
+                DownloadState.failed => CupertinoIcons.arrow_clockwise,
+                _ => CupertinoIcons.play_fill,
+              },
+              size: 20,
+              color: N.text,
+              label: switch (t.state) {
+                DownloadState.downloading => 'Pause download',
+                DownloadState.failed => 'Retry download',
+                _ => 'Resume download',
+              },
+              onTap: () {
+                if (t.state == DownloadState.downloading) {
+                  dl.pause(t);
+                } else {
+                  dl.resume(t);
+                }
+              },
+            ),
+            Glyph(
+              t.state == DownloadState.failed
+                  ? CupertinoIcons.trash
+                  : CupertinoIcons.xmark,
+              size: 18,
+              color: t.state == DownloadState.failed ? N.red : N.sub,
+              label: t.state == DownloadState.failed
+                  ? 'Delete failed download'
+                  : 'Cancel download',
+              onTap: () => dl.cancel(t),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Favorite/history row: tap plays, swipe or trash deletes just
+  /// this entry.
+  Widget _libraryRow(VideoItem v, double m) {
+    final store = Store.instance;
+    void delete() {
+      if (_tab == 0) {
+        store.removeFavorite(v);
+      } else {
+        store.removeHistory(v);
+      }
+    }
+
+    return Dismissible(
+      key: ValueKey('lib-${v.key}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 22),
+        color: N.redDark,
+        child: const Icon(CupertinoIcons.trash, color: Colors.white, size: 20),
+      ),
+      onDismissed: (_) => delete(),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: m, vertical: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Tap(
+                pressedOpacity: 0.7,
+                onTap: () => Navigator.of(context).push(
+                  pageRoute(context, (_) => WatchPage(video: v)),
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 112,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(N.rCard),
+                        child: AspectRatio(
+                          aspectRatio: 16 / 9,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              VideoThumb(video: v, memWidth: 336),
+                              Positioned(
+                                right: 5,
+                                bottom: 5,
+                                child: DurationBadge(text: v.duration),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                  ]),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        v.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: N.card,
+                      ),
+                    ),
+                  ],
                 ),
-              SliverVideoGrid(
-                videos: _tab == 2 ? store.downloads : list,
-                top: 4,
               ),
-            ],
+            ),
+            Glyph(
+              CupertinoIcons.trash,
+              size: 19,
+              color: N.sub,
+              label: _tab == 0 ? 'Remove favorite' : 'Remove from history',
+              onTap: delete,
+            ),
           ],
-        );
-      },
+        ),
+      ),
     );
+  }
+
+  /// Completed download: tap plays it (from disk), the trash button
+  /// deletes it after a confirmation. Size is the real file length,
+  /// read once and cached by the download engine.
+  Widget _completedRow(VideoItem v, double m) {
+    final dl = Downloads.instance;
+    final deleting = _deleting.contains(v.key);
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: m, vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Tap(
+              pressedOpacity: 0.7,
+              onTap: deleting
+                  ? null
+                  : () => Navigator.of(context).push(
+                        pageRoute(context, (_) => WatchPage(video: v)),
+                      ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 112,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(N.rCard),
+                      child: AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            VideoThumb(video: v, memWidth: 336),
+                            Positioned(
+                              right: 5,
+                              bottom: 5,
+                              child: DurationBadge(text: v.duration),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          v.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: N.card,
+                        ),
+                        const SizedBox(height: 4),
+                        FutureBuilder<int?>(
+                          future: dl.completedSize(v),
+                          initialData: dl.peekCompletedSize(v),
+                          builder: (_, snap) {
+                            final size = snap.data;
+                            final text = size != null
+                                ? '${DownloadEngine.formatBytes(size)} · '
+                                    '${v.duration}'
+                                : snap.connectionState == ConnectionState.done
+                                    ? 'File missing · ${v.duration}'
+                                    : v.duration;
+                            return Text(text, style: N.caption);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (deleting)
+            const SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(child: CupertinoActivityIndicator(radius: 9)),
+            )
+          else ...[
+            Glyph(
+              CupertinoIcons.photo_on_rectangle,
+              size: 20,
+              color: N.text,
+              label: 'Save to Photos',
+              onTap: () async {
+                final f = await dl.localFile(v);
+                if (f != null && mounted) {
+                  await SaveToPhone.toPhotos(context, f);
+                } else if (mounted) {
+                  toast(context, 'File missing', aboveDock: true);
+                }
+              },
+            ),
+            Glyph(
+              CupertinoIcons.share,
+              size: 20,
+              color: N.text,
+              label: 'Share or save to Files',
+              onTap: () async {
+                final f = await dl.localFile(v);
+                if (f != null && mounted) {
+                  await SaveToPhone.share(context, f, v.title);
+                } else if (mounted) {
+                  toast(context, 'File missing', aboveDock: true);
+                }
+              },
+            ),
+            Glyph(
+              CupertinoIcons.trash,
+              size: 20,
+              color: N.sub,
+              label: 'Delete download',
+              onTap: () => _confirmDelete(v),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete(VideoItem v) async {
+    final confirmed = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (c) => CupertinoAlertDialog(
+        title: const Text('Delete Download?'),
+        content: Text(
+          '“${v.title}” will be removed from this device. '
+          'You can download it again later.',
+        ),
+        actions: [
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deleting.add(v.key));
+    await Downloads.instance.deleteDownload(v);
+    if (mounted) setState(() => _deleting.remove(v.key));
   }
 
   Widget _empty() {

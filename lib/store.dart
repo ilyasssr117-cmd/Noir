@@ -101,6 +101,20 @@ class Store extends ChangeNotifier {
     _save();
   }
 
+  /// Delete one favorite (per-item delete in Library).
+  void removeFavorite(VideoItem v) {
+    if (!_favKeys.remove(v.key)) return;
+    favorites.removeWhere((e) => e.key == v.key);
+    _save();
+  }
+
+  /// Delete one history entry (per-item delete in Library).
+  void removeHistory(VideoItem v) {
+    final before = history.length;
+    history.removeWhere((e) => e.key == v.key);
+    if (history.length != before) _save();
+  }
+
   void addHistory(VideoItem v) {
     if (v.thumb.trim().isEmpty) return;
     history.removeWhere((e) => e.key == v.key);
@@ -114,6 +128,17 @@ class Store extends ChangeNotifier {
     downloads.removeWhere((e) => e.key == v.key);
     downloads.insert(0, v);
     _save();
+  }
+
+  /// Remove a deleted download and persist immediately: the file is
+  /// already gone, so killing the app must not resurrect the entry.
+  void removeDownload(VideoItem v) {
+    final before = downloads.length;
+    downloads.removeWhere((e) => e.key == v.key);
+    if (downloads.length == before) return;
+    _save();
+    _saveTimer?.cancel();
+    _flush();
   }
 
   void addSearch(String q) {

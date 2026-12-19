@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/cupertino.dart'
     show CupertinoActivityIndicator, CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
@@ -102,7 +104,7 @@ class NoirChip extends StatelessWidget {
       child: AnimatedContainer(
         duration: Motion.normal,
         curve: Motion.curve,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? N.redDark : N.fill,
@@ -115,7 +117,7 @@ class NoirChip extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 15,
+            fontSize: 14,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
             color: selected ? Colors.white : N.text,
           ),
@@ -159,15 +161,24 @@ class RoundIconButton extends StatelessWidget {
         width: box,
         height: box,
         child: Center(
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: background,
-              border: Border.all(color: border, width: 0.5),
+          // Liquid glass over video: real backdrop blur + tint +
+          // hairline rim. Opaque fallback on Increase Contrast.
+          child: ClipOval(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: MediaQuery.highContrastOf(context)
+                      ? background.withValues(alpha: 1)
+                      : background,
+                  border: Border.all(color: border, width: 0.5),
+                ),
+                child: Icon(icon, size: iconSize, color: color),
+              ),
             ),
-            child: Icon(icon, size: iconSize, color: color),
           ),
         ),
       ),

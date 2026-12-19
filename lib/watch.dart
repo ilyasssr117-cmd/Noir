@@ -12,6 +12,8 @@ import 'buttons.dart';
 import 'models.dart';
 import 'net.dart';
 import 'player.dart';
+import 'progress.dart';
+import 'save.dart';
 import 'store.dart';
 import 'streams.dart';
 import 'theme.dart';
@@ -65,6 +67,29 @@ class _WatchPageState extends State<WatchPage> {
   int _lastProgressSave = 0;
   bool _advanced = false;
 
+  // --- Stuck-stream watchdog -------------------------------------------
+  // A candidate can initialize fine and then buffer/freeze forever.
+  // The watchdog polls once a second: buffering > 12s, or playing with
+  // a position that has not advanced for > 8s (paused / seeking /
+  // ended excluded), moves to the next untried candidate at the same
+  // position, then the embed, then the failed state. Every candidate
+  // is tried at most once per resolve, so recovery always terminates.
+  Timer? _watchdog;
+  DateTime? _bufferingSince;
+  DateTime _lastAdvanceAt = DateTime.now();
+  DateTime _lastSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Duration _lastPos = Duration.zero;
+  final Set<int> _tried = {};
+  bool _embedTried = false;
+  int _recoveryAttempts = 0;
+
+  /// Fullscreen shares this page's controller. Disposing/swapping it
+  /// under the pushed route would break that route, so recovery
+  /// detected while fullscreen is only marked pending and acted on
+  /// (if still stuck) when the route returns.
+  bool _fullscreenOpen = false;
+  bool _pendingRecovery = false;
+
   @override
   void initState() {
     super.initState();
@@ -74,10 +99,22 @@ class _WatchPageState extends State<WatchPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) Store.instance.addHistory(widget.video);
     });
+    _watchdog = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _watchdogTick(),
+    );
     _resolve();
   }
 
   Future<void> _resolve() async {
+    // Fresh resolve (first load or Retry): every candidate is fair
+    // game again. Retry invalidates the stream cache before calling
+    // this, so the candidates themselves are re-extracted too.
+    _tried.clear();
+    _embedTried = false;
+    _pendingRecovery = false;
+    _recoveryAttempts = 0;
+    _resetWatchdogBaselines();
     // A downloaded copy plays from disk — that is what Download is for.
     final local = await Downloads.instance.localFile(widget.video);
     if (!mounted) return;
@@ -117,30 +154,54 @@ class _WatchPageState extends State<WatchPage> {
     return a >= expected * 0.5 && a <= expected * 1.6 + 60;
   }
 
+  /// Loads candidate [i]. [playAfter] null means "follow the autoplay
+  /// setting" (first load); recovery and quality switches pass the
+  /// actual playing state so a paused video stays paused and a playing
+  /// one resumes even with autoplay off.
   Future<void> _play(
     int i, {
     Duration? resumeAt,
-    bool wasPlaying = true,
+    bool? playAfter,
   }) async {
     if (_busy || i < 0 || i >= _candidates.length) return;
+    // Exactly one controller per candidate: re-entering _play for the
+    // candidate already loaded (rebuild, double tap, listener echo)
+    // must not create a controller or re-request the stream.
+    if (_player != null && _idx == i && _player!.value.isInitialized) return;
     _busy = true;
+    _tried.add(i);
     final old = _player;
     final uri = Uri.parse(_candidates[i].url);
-    final c = uri.scheme == 'file'
+    final isFile = uri.scheme == 'file';
+    final c = isFile
         ? VideoPlayerController.file(File.fromUri(uri))
         : VideoPlayerController.networkUrl(
             uri,
-            httpHeaders: headers(widget.video.url),
-          ); // Referer always
+            // Per-site Referer when the candidate demands one
+            // (thotplay segments, fullporner root, non-www IGW).
+            httpHeaders: headers(
+              _candidates[i].referer.isEmpty
+                  ? widget.video.url
+                  : _candidates[i].referer,
+              forUrl: _candidates[i].url,
+            ),
+            // Extension-less playlists / disguised TS segments need
+            // the explicit HLS hint or AVPlayer rejects them.
+            formatHint: _candidates[i].hls ? VideoFormat.hls : null,
+          );
     try {
-      await c.initialize().timeout(const Duration(seconds: 20));
+      // 12s, not 20: with several candidates to fall through, a long
+      // per-candidate wait is what made failures feel endless. Local
+      // files either open fast or not at all.
+      await c.initialize().timeout(Duration(seconds: isFile ? 8 : 12));
     } catch (_) {
       await c.dispose();
       _busy = false;
-      _fallback(i);
+      if (mounted) _fallback(i, resumeAt: resumeAt, playAfter: playAfter);
       return;
     }
     if (!mounted) {
+      _busy = false;
       await c.dispose();
       return;
     }
@@ -148,52 +209,205 @@ class _WatchPageState extends State<WatchPage> {
       // Wrong video / ad: never show it, try the next candidate.
       await c.dispose();
       _busy = false;
-      _fallback(i);
+      _fallback(i, resumeAt: resumeAt, playAfter: playAfter);
       return;
     }
     _idx = i;
     _player = c;
     c.addListener(_tick);
-    await c.setPlaybackSpeed(Store.instance.speed);
+    try {
+      await c
+          .setPlaybackSpeed(Store.instance.speed)
+          .timeout(const Duration(seconds: 3));
+    } catch (_) {}
     final resume = resumeAt ??
         Duration(
           seconds: (Store.instance.progressOf(widget.video) *
                   c.value.duration.inSeconds)
               .round(),
         );
-    if (resume > const Duration(seconds: 5) &&
-        resume < c.value.duration - const Duration(seconds: 10)) {
-      await c.seekTo(resume);
+    // Explicit resume (recovery / quality switch) seeks even near the
+    // start or end; only the stored-progress resume is conservative.
+    final seekWanted = resumeAt != null
+        ? resume > Duration.zero &&
+            resume < c.value.duration - const Duration(seconds: 2)
+        : resume > const Duration(seconds: 5) &&
+            resume < c.value.duration - const Duration(seconds: 10);
+    if (seekWanted) {
+      try {
+        // A seek that hangs must not hang the whole load; the video
+        // still shows, just from wherever it landed.
+        await c.seekTo(resume).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+    if (!mounted) {
+      _busy = false;
+      return;
     }
     setState(() {
       _loading = false;
       _useEmbed = false;
       _failed = false;
     });
-    if (wasPlaying && Store.instance.autoplay) c.play();
+    if (playAfter ?? Store.instance.autoplay) c.play();
     _busy = false;
-    await old?.dispose();
+    _pendingRecovery = false;
+    _resetWatchdogBaselines(position: c.value.position);
+    if (old != null && old != c) {
+      old.removeListener(_tick);
+      await old.dispose();
+    }
     _scheduleHide();
   }
 
-  void _fallback(int from) {
-    if (from + 1 < _candidates.length) {
-      _play(from + 1);
-    } else if (_embed != null && !_useEmbed) {
+  /// Next candidate never attempted this resolve: forward from [from]
+  /// first, then wrap — the start index is often mid-list (auto
+  /// quality), and the higher qualities before it deserve a try too.
+  int? _nextUntried(int from) {
+    for (var i = from + 1; i < _candidates.length; i++) {
+      if (!_tried.contains(i)) return i;
+    }
+    for (var i = 0; i < from && i < _candidates.length; i++) {
+      if (!_tried.contains(i)) return i;
+    }
+    return null;
+  }
+
+  void _fallback(int from, {Duration? resumeAt, bool? playAfter}) {
+    final next = _nextUntried(from);
+    if (next != null) {
+      _play(next, resumeAt: resumeAt, playAfter: playAfter);
+    } else if (_embed != null && !_embedTried) {
       _playEmbed();
-    } else if (mounted) {
+    } else {
+      _fail();
+    }
+  }
+
+  /// Terminal failure: forget the resolved links (they may be expired
+  /// or dead) so Retry re-resolves from scratch, and stop the player
+  /// instead of leaving it buffering behind the error.
+  void _fail() {
+    Streams.invalidate(widget.video.url);
+    final old = _player;
+    _player = null;
+    if (old != null) {
+      old.removeListener(_tick);
+      old.dispose();
+    }
+    if (mounted) {
       setState(() {
         _loading = false;
+        _useEmbed = false;
         _failed = true;
       });
     }
+  }
+
+  void _resetWatchdogBaselines({Duration position = Duration.zero}) {
+    _bufferingSince = null;
+    _lastAdvanceAt = DateTime.now();
+    _lastPos = position;
+  }
+
+  /// A user seek restarts both stuck clocks: buffering right after a
+  /// seek is normal, and the position jump must not read as frozen.
+  void _noteSeek() {
+    _lastSeekAt = DateTime.now();
+    _bufferingSince = null;
+    _lastAdvanceAt = DateTime.now();
+    _lastPos = _player?.value.position ?? _lastPos;
+  }
+
+  void _watchdogTick() {
+    final c = _player;
+    if (!mounted ||
+        _busy ||
+        _loading ||
+        _failed ||
+        _useEmbed ||
+        c == null ||
+        !c.value.isInitialized) {
+      return;
+    }
+    final v = c.value;
+    final now = DateTime.now();
+    final ended = v.duration > Duration.zero &&
+        v.position >= v.duration - const Duration(milliseconds: 400);
+    if (!v.isPlaying || ended) {
+      _resetWatchdogBaselines(position: v.position);
+      return;
+    }
+    if (v.hasError) {
+      _recover();
+      return;
+    }
+    const advanceStep = Duration(milliseconds: 250);
+    if (v.isBuffering) {
+      if (v.position > _lastPos + advanceStep) {
+        // Advancing despite the buffering flag (some platforms keep
+        // it set): not stuck.
+        _resetWatchdogBaselines(position: v.position);
+        return;
+      }
+      _bufferingSince ??= now;
+      if (now.difference(_bufferingSince!) > const Duration(seconds: 12)) {
+        _recover();
+      }
+      return;
+    }
+    _bufferingSince = null;
+    if (v.position > _lastPos + advanceStep ||
+        v.position < _lastPos - const Duration(seconds: 1)) {
+      // Advanced, or jumped (seek from fullscreen / ±10s): healthy.
+      _lastPos = v.position;
+      _lastAdvanceAt = now;
+      return;
+    }
+    if (now.difference(_lastAdvanceAt) > const Duration(seconds: 8) &&
+        now.difference(_lastSeekAt) > const Duration(seconds: 4)) {
+      _recover();
+    }
+  }
+
+  /// The current candidate is stuck or errored: move on at the same
+  /// position. Bounded by the tried-set — candidates, then embed,
+  /// then [_fail]; never a loop.
+  void _recover() {
+    if (!mounted || _busy || _failed || _useEmbed) return;
+    if (_fullscreenOpen) {
+      _pendingRecovery = true;
+      return;
+    }
+    final c = _player;
+    final position = c?.value.position ?? Duration.zero;
+    final wasPlaying = c?.value.isPlaying ?? false;
+    _pendingRecovery = false;
+    // Belt and braces on top of the tried-set: recovery can never
+    // outnumber the candidates plus the embed.
+    if (++_recoveryAttempts > _candidates.length + 1) {
+      _fail();
+      return;
+    }
+    // Stop the stuck stream competing for bandwidth; its last frame
+    // stays on screen until the next candidate is ready.
+    c?.pause();
+    if (mounted) setState(() => _controls = true);
+    _fallback(
+      _idx,
+      resumeAt: position > Duration.zero ? position : null,
+      playAfter: wasPlaying,
+    );
   }
 
   void _tick() {
     final c = _player;
     if (c == null || !mounted) return;
     if (c.value.hasError && !_busy) {
-      _fallback(_idx);
+      // Mid-playback error: same recovery path as a frozen stream.
+      // Deferred to a microtask — listeners can fire during build,
+      // and recovery calls setState.
+      scheduleMicrotask(_recover);
       return;
     }
     final v = c.value;
@@ -236,29 +450,62 @@ class _WatchPageState extends State<WatchPage> {
     if (c == null || i == _idx) return;
     if (_candidates[i].group != _candidates[_idx].group)
       return; // never another video
-    await _play(i, resumeAt: c.value.position, wasPlaying: c.value.isPlaying);
+    // A manual quality choice is always allowed, even if that
+    // candidate already failed once this resolve.
+    _tried.remove(i);
+    await _play(i, resumeAt: c.value.position, playAfter: c.value.isPlaying);
   }
 
   void _playEmbed() {
+    _embedTried = true;
+    // Stop the native player: leaving it alive under the embed kept
+    // its audio/buffering going.
+    final old = _player;
+    _player = null;
+    if (old != null) {
+      old.removeListener(_tick);
+      old.dispose();
+    }
     _web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..loadRequest(Uri.parse(_embed!), headers: headers(widget.video.url));
     if (mounted)
       setState(() {
         _loading = false;
+        _failed = false;
         _useEmbed = true;
       });
   }
 
   Future<void> _fullscreen() async {
     final c = _player;
-    if (c == null || !c.value.isInitialized) return;
+    // While a candidate is loading/recovering, _player is about to be
+    // swapped and disposed — never hand it to the fullscreen route.
+    if (_busy || c == null || !c.value.isInitialized) return;
+    _fullscreenOpen = true;
     await Navigator.of(context).push(
       CupertinoPageRoute(
         fullscreenDialog: true,
         builder: (_) => PlayerPage(controller: c, title: widget.video.title),
       ),
     );
+    _fullscreenOpen = false;
+    if (!mounted) return;
+    if (_pendingRecovery) {
+      _pendingRecovery = false;
+      final v = _player?.value;
+      final stillStuck = v != null &&
+          (v.hasError ||
+              v.isBuffering ||
+              (v.isPlaying &&
+                  v.position <= _lastPos + const Duration(milliseconds: 250)));
+      if (stillStuck) {
+        _recover();
+      } else {
+        // Recovered on its own in fullscreen; fresh clocks.
+        _resetWatchdogBaselines(position: v?.position ?? Duration.zero);
+      }
+    }
     if (mounted) setState(() {});
   }
 
@@ -274,6 +521,7 @@ class _WatchPageState extends State<WatchPage> {
   @override
   void dispose() {
     _hide?.cancel();
+    _watchdog?.cancel();
     _player?.removeListener(_tick);
     _player?.dispose();
     super.dispose();
@@ -357,6 +605,7 @@ class _WatchPageState extends State<WatchPage> {
   Future<void> _seekBy(int sec) async {
     final c = _player;
     if (c == null) return;
+    _noteSeek();
     final pos = c.value.position + Duration(seconds: sec);
     final dur = c.value.duration;
     await c.seekTo(
@@ -378,13 +627,6 @@ class _WatchPageState extends State<WatchPage> {
 
   Widget _overlay(VideoPlayerController c) {
     final v = c.value;
-    const timeStyle = TextStyle(
-      color: Colors.white70,
-      fontSize: 11,
-      fontWeight: FontWeight.w500,
-      fontFeatures: [FontFeature.tabularFigures()],
-    );
-    final left = v.duration - v.position;
     return Stack(
       children: [
         // Flat dim, like the system player.
@@ -450,30 +692,13 @@ class _WatchPageState extends State<WatchPage> {
           left: 14,
           right: 14,
           bottom: 4,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              VideoProgressIndicator(
-                c,
-                allowScrubbing: true,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                colors: const VideoProgressColors(
-                  playedColor: N.red,
-                  bufferedColor: Colors.white38,
-                  backgroundColor: Colors.white24,
-                ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(fmtTime(v.position), style: timeStyle),
-                  Text(
-                    '-${fmtTime(left.isNegative ? Duration.zero : left)}',
-                    style: timeStyle,
-                  ),
-                ],
-              ),
-            ],
+          child: ControllerProgressBar(
+            controller: c,
+            onSeek: (target) {
+              _noteSeek();
+              c.seekTo(target);
+              _scheduleHide();
+            },
           ),
         ),
       ],
@@ -490,6 +715,127 @@ class _WatchPageState extends State<WatchPage> {
       style: NoirButtonStyle.secondary,
       expand: true,
       onPressed: onTap,
+    );
+  }
+
+  Widget _downloadAction(DownloadTask? task, bool downloaded) {
+    final dl = Downloads.instance;
+    if (downloaded && (task == null || task.done)) {
+      return _action(
+        CupertinoIcons.checkmark_circle_fill,
+        'Downloaded',
+        () => toast(context, 'Already in Library.'),
+      );
+    }
+    if (task == null) {
+      return _action(
+        CupertinoIcons.arrow_down_circle,
+        'Download',
+        () {
+          dl.download(widget.video);
+          toast(context, 'Downloading. Find it in Library.');
+        },
+      );
+    }
+    return switch (task.state) {
+      DownloadState.downloading => _action(
+          CupertinoIcons.pause_circle,
+          'Pause · ${task.percent}%',
+          () => dl.pause(task),
+        ),
+      DownloadState.paused => _action(
+          CupertinoIcons.play_circle,
+          'Resume · ${task.percent}%',
+          () => dl.resume(task),
+        ),
+      DownloadState.failed => _action(
+          CupertinoIcons.arrow_clockwise,
+          'Retry download',
+          () => dl.resume(task),
+        ),
+      _ => _action(
+          CupertinoIcons.arrow_down_circle,
+          'Download',
+          () => dl.download(widget.video),
+        ),
+    };
+  }
+
+  /// Live download state on the video page: %, MB, speed, bar, and
+  /// pause/resume + cancel/delete without leaving the page.
+  Widget _downloadProgress(DownloadTask task) {
+    final dl = Downloads.instance;
+    final size = task.totalBytes > 0
+        ? '${DownloadEngine.formatBytes(task.receivedBytes)} of '
+            '${DownloadEngine.formatBytes(task.totalBytes)}'
+        : DownloadEngine.formatBytes(task.receivedBytes);
+    final label = switch (task.state) {
+      DownloadState.downloading => 'Downloading ${task.percent}% · $size'
+          '${task.speedLabel.isEmpty ? '' : ' · ${task.speedLabel}'}',
+      DownloadState.paused => 'Paused · ${task.percent}% · $size',
+      DownloadState.failed =>
+        'Failed${task.error == null ? '' : ' · ${task.error}'} · $size kept',
+      _ => size,
+    };
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+      decoration: BoxDecoration(
+        color: N.fill,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: N.line, width: 0.5),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: N.caption.copyWith(color: N.text)),
+                const SizedBox(height: 7),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(
+                    value: task.totalBytes > 0 ? task.progress : null,
+                    minHeight: 4,
+                    color: task.state == DownloadState.downloading
+                        ? N.red
+                        : N.faint,
+                    backgroundColor: N.surface2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (task.stopping)
+            const SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(child: CupertinoActivityIndicator(radius: 9)),
+            )
+          else ...[
+            Glyph(
+              task.state == DownloadState.downloading
+                  ? CupertinoIcons.pause_fill
+                  : CupertinoIcons.play_fill,
+              size: 20,
+              color: N.text,
+              label: task.state == DownloadState.downloading
+                  ? 'Pause download'
+                  : 'Resume download',
+              onTap: () => task.state == DownloadState.downloading
+                  ? dl.pause(task)
+                  : dl.resume(task),
+            ),
+            Glyph(
+              CupertinoIcons.trash,
+              size: 19,
+              color: N.red,
+              label: 'Delete download',
+              onTap: () => dl.cancel(task),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -525,7 +871,7 @@ class _WatchPageState extends State<WatchPage> {
             padding: EdgeInsets.fromLTRB(m, 16, m, 4),
             child: Text(
               widget.video.title,
-              style: N.head.copyWith(fontSize: 20),
+              style: N.head.copyWith(fontSize: 19),
             ),
           ),
           Padding(
@@ -533,51 +879,83 @@ class _WatchPageState extends State<WatchPage> {
             child: Text(widget.video.duration, style: N.caption),
           ),
           Padding(
-            padding: EdgeInsets.fromLTRB(m, 16, m, 0),
+            padding: EdgeInsets.fromLTRB(m, 14, m, 0),
             child: ListenableBuilder(
-              listenable: store,
+              listenable: Listenable.merge([store, Downloads.instance]),
               builder: (_, __) {
                 final fav = store.isFav(widget.video);
-                return Row(
+                final dl = Downloads.instance;
+                final task = dl.taskFor(widget.video);
+                final downloaded =
+                    store.downloads.any((v) => v.key == widget.video.key);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: _action(
-                        fav ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-                        fav ? 'Favorited' : 'Favorite',
-                        () {
-                          if (store.haptics) HapticFeedback.lightImpact();
-                          store.toggleFav(widget.video);
-                        },
-                        tint: fav ? N.red : null,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _action(
+                            fav
+                                ? CupertinoIcons.heart_fill
+                                : CupertinoIcons.heart,
+                            fav ? 'Favorited' : 'Favorite',
+                            () {
+                              if (store.haptics) {
+                                HapticFeedback.lightImpact();
+                              }
+                              store.toggleFav(widget.video);
+                            },
+                            tint: fav ? N.red : null,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(child: _downloadAction(task, downloaded)),
+                      ],
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _action(
-                        store.downloads.any((v) => v.key == widget.video.key)
-                            ? CupertinoIcons.checkmark_circle_fill
-                            : CupertinoIcons.arrow_down_circle,
-                        store.downloads.any((v) => v.key == widget.video.key)
-                            ? 'Downloaded'
-                            : 'Download',
-                        () {
-                          if (store.downloads
-                              .any((v) => v.key == widget.video.key)) {
-                            toast(context, 'Already in Library.');
-                            return;
-                          }
-                          Downloads.instance.download(widget.video);
-                          toast(context, 'Downloading. Find it in Library.');
-                        },
+                    if (task != null && task.isActive) ...[
+                      const SizedBox(height: 12),
+                      _downloadProgress(task),
+                    ],
+                    if (downloaded && (task == null || task.done)) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _action(
+                              CupertinoIcons.photo_on_rectangle,
+                              'Save to Photos',
+                              () async {
+                                final f = await dl.localFile(widget.video);
+                                if (f != null && mounted) {
+                                  await SaveToPhone.toPhotos(context, f);
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _action(
+                              CupertinoIcons.share,
+                              'Share',
+                              () async {
+                                final f = await dl.localFile(widget.video);
+                                if (f != null && mounted) {
+                                  await SaveToPhone.share(
+                                      context, f, widget.video.title);
+                                }
+                              },
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
+                    ],
                   ],
                 );
               },
             ),
           ),
           if (related.isNotEmpty) ...[
-            const SectionTitle('Up Next', top: 28, bottom: 14),
+            const SectionTitle('Up Next', top: 22, bottom: 10),
             for (final v in related.take(30))
               Padding(
                 padding: EdgeInsets.fromLTRB(m, 0, m, 16),

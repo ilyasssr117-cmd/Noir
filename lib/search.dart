@@ -15,19 +15,32 @@ import 'sources.dart';
 /// on a short-lived isolate so scrolling and animations never stall.
 Future<List<VideoItem>> _parseAsync(
         String body, String pageUrl, String query) =>
-    Isolate.run(() => _Parser.parse(body, pageUrl, query));
+    Isolate.run(() => SearchParser.parse(body, pageUrl, query));
 
 /// A result is shown ONLY if it has a real thumbnail AND a real duration —
 /// anything without minutes is dropped, which also kills language links,
 /// nav, footer and category cards.
-abstract final class _Parser {
+abstract final class SearchParser {
   static const _noResult = [
     'no results found',
     'no result found',
+    'no results for',
+    'no results were found',
+    'no results.',
+    'no search results',
+    'no matches found',
+    'no matches for',
     '0 results',
     'nothing found',
+    'nothing was found',
     'no videos found',
     'no video found',
+    'no videos for',
+    'no video match',
+    'no videos match',
+    'no content here',
+    "couldn't find what you were looking for",
+    'could not find what you were looking for',
     'aucun résultat',
     'sin resultados',
     'keine ergebnisse',
@@ -36,6 +49,8 @@ abstract final class _Parser {
     'geen resultaten',
     'ничего не найдено',
     'لا توجد نتائج',
+    'لا توجد فيديوهات',
+    'لم يتم العثور',
   ];
   static const _junkTitle = [
     'change to',
@@ -137,13 +152,24 @@ abstract final class _Parser {
   }
 
   static bool _relevant(String title, String url, String query) {
-    final words = query
-        .toLowerCase()
-        .split(RegExp(r'[^a-z0-9]+'))
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    // Unicode-aware words: an Arabic (or any non-Latin) query must match
+    // literally. Splitting on [^a-z0-9] used to yield zero words for such
+    // queries and let every random/popular card through.
+    final words = q
+        .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
         .where((w) => w.length > 2 && !_stop.contains(w))
         .toList();
-    if (words.isEmpty) return true;
-    final hay = '${title.toLowerCase()} ${url.toLowerCase()}';
+    var decodedUrl = url.toLowerCase();
+    try {
+      decodedUrl = Uri.decodeComponent(decodedUrl);
+    } catch (_) {}
+    final hay = '${title.toLowerCase()} $decodedUrl';
+    if (words.isEmpty) {
+      // Short/symbol-only query: require the literal text, never pass all.
+      return hay.contains(q);
+    }
     bool hit(String w) =>
         hay.contains(w) ||
         (w == 'feet' && hay.contains('foot')) ||
@@ -238,10 +264,12 @@ abstract final class _Parser {
   }
 
   static List<VideoItem> parse(String body, String pageUrl, String query) {
+    // Some pages carry a hidden "no results found" template string even
+    // when results exist (pornhub/redtube lost every card to it). The
+    // phrase only discards the page when parsing found almost nothing
+    // relevant — gibberish pages still return zero via relevance.
     final low = body.toLowerCase();
-    for (final p in _noResult) {
-      if (low.contains(p)) return const [];
-    }
+    final noResult = _noResult.any(low.contains);
     if (body.trimLeft().startsWith('{'))
       return _parseJson(body, pageUrl, query);
     final doc = hp.parse(body);
@@ -279,6 +307,7 @@ abstract final class _Parser {
       if (seen.add(item.key)) out.add(item);
       if (out.length >= 40) break;
     }
+    if (noResult && out.length < 3) return const [];
     return out;
   }
 

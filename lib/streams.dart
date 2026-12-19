@@ -1,23 +1,57 @@
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:encrypt/encrypt.dart' as enc;
 
 import 'net.dart';
 
 /// One playable candidate. [group] identifies the same video across
-/// qualities; [label] is the quality shown in the menu.
+/// qualities; [label] is the quality shown in the menu. [referer] is
+/// the Referer this candidate's CDN demands ('' = the watch page);
+/// [hls] forces the HLS format hint for extension-less playlists and
+/// disguised segments (.txt/.woff2 TS).
 class StreamCandidate {
   final String url;
   final String group;
   final String label;
   final int rank; // lower = more trusted source field
-  const StreamCandidate(this.url, this.group, this.label, this.rank);
+  final String referer;
+  final bool hls;
+  const StreamCandidate(
+    this.url,
+    this.group,
+    this.label,
+    this.rank, {
+    this.referer = '',
+    this.hls = false,
+  });
+
+  StreamCandidate copyWith({String? referer, bool? hls, int? rank}) =>
+      StreamCandidate(
+        url,
+        group,
+        label,
+        rank ?? this.rank,
+        referer: referer ?? this.referer,
+        hls: hls ?? this.hls,
+      );
 }
 
 class Resolved {
   final List<StreamCandidate> candidates; // best group first, quality sorted
   final String? embed;
-  const Resolved(this.candidates, this.embed);
+
+  /// How long candidates may be cached. Short-token sources
+  /// (thotchicks 120s) set this low so playback re-extracts fresh.
+  final Duration ttl;
+  const Resolved(
+    this.candidates,
+    this.embed, {
+    this.ttl = const Duration(minutes: 8),
+  });
 }
 
 /// Strongest extraction:
@@ -34,10 +68,64 @@ class Resolved {
 Future<List<StreamCandidate>> _extractAsync(String html, String pageUrl) =>
     Isolate.run(() => Streams.extract(html, pageUrl));
 
+/// Per-source extraction profiles, verified 2026-12-19 on >=2 real
+/// videos per source (search cards + watch page + stream probe
+/// 200/206 video). Each site uses ITS OWN mechanism first; generic
+/// mining is only the fallback before embed. Sources whose search or
+/// playback could not be verified were removed from sources.dart.
+///  - kvs: flashvars video_alt_url / get_file (session cookie required)
+///  - mediaDefinitions: videoUrl is a JSON endpoint listing qualities
+///  - setVideoUrl: player setter calls
+///  - contentUrl: JSON-LD contentUrl
+///  - fileSrc: JW/file: config
+///  - rawHls: mined .m3u8 playlist
+const Map<String, String> kSourceProfiles = {
+  'enwww.ifuqyou.com': 'kvs',
+  'watchporn.to': 'kvs',
+  'www.porngo.com': 'kvs',
+  'www.porntrex.com': 'kvs',
+  'www.whoreshub.com': 'kvs',
+  'x-fetish.tube': 'kvs',
+  'findhername.net': 'kvs',
+  'hornyfans.to': 'kvs',
+  'hornyfap.tv': 'kvs',
+  'leak.xxx': 'kvs',
+  'pimpbunny.com': 'rawHls',
+  'porn4fans.com': 'kvs',
+  'porndd.com': 'kvs',
+  'porntn.com': 'kvs',
+  'shareanynudes.com': 'kvs',
+  'sheeshfans.com': 'kvs',
+  'thothd.com': 'kvs',
+  'tsthots.com': 'kvs',
+  'ultrathots.com': 'kvs',
+  'viralxxxporn.com': 'kvs',
+  'www.3movs.com': 'kvs',
+  'x-tg.tube': 'kvs',
+  'xxthots.com': 'kvs',
+  'www.redtube.com': 'mediaDefinitions',
+  'www.youporn.com': 'mediaDefinitions',
+  'www.tube8.com': 'mediaDefinitions',
+  'www.xnxx.com': 'setVideoUrl',
+  'gotanynudes.com': 'contentUrl',
+  'thotslife.com': 'contentUrl',
+  'www.tnaflix.com': 'fileSrc',
+  'thotflix.com': 'fileSrc',
+  'xxbrits.com': 'rawHls',
+  // Re-added 2026-12-19, each solved + verified per-site (notes):
+  'www.eporner.com': 'epornerXhr', // page hash -> derived -> /xhr/video
+  'fullporner.com': 'fullpornerPlayer', // /player/{rawId}/{bitmask}
+  'thotchicks.com': 'thotplayAes', // thotplay embed, AES videoURL
+  'www.youjizz.com': 'dataEncodings', // signed mp4/HLS in page
+  'hornyleak.tv': 'hdplayerChain', // embed -> hdplayer -> HLS master
+  'influencersgonewild.com': 'fluidMp4', // direct mp4, CDN host rewrite
+  'leakporner.com': 'kauVidara', // kau API -> vidara API -> HLS
+  'leakslove.com': 'lplaygoPacked', // PLAYER 02 packed JW config
+};
+
 abstract final class Streams {
   static final LinkedHashMap<String, ({Resolved r, DateTime at})> _cache =
       LinkedHashMap();
-  static const _cacheTtl = Duration(minutes: 8);
 
   /// Forget a resolved page (stream links can expire or fail).
   static void invalidate(String pageUrl) => _cache.remove(pageUrl);
@@ -78,6 +166,11 @@ abstract final class Streams {
     'trafficstars',
     'plugrush',
     'adnium',
+    'poster',
+    'screenshot',
+    '/thumbs/',
+    'thumb_',
+    '_thumb.',
   ];
 
   static bool _isAd(String u) {
@@ -132,11 +225,22 @@ abstract final class Streams {
     return s;
   }
 
-  static List<StreamCandidate> extract(String html, String pageUrl) {
+  static List<StreamCandidate> extract(String rawHtml, String pageUrl) {
+    // JSON-escaped pages hide every URL behind \/ and \u0026; mining
+    // the unescaped copy finds them (youjizz had 27 mp4s, 0 found).
+    final html = rawHtml
+        .replaceAll(r'\/', '/')
+        .replaceAll(r'\u0026', '&')
+        .replaceAll(r'\u003d', '=');
     final found = <String, int>{}; // url -> best (lowest) rank
     void add(String? raw, int rank) {
       if (raw == null || raw.isEmpty) return;
       var s = raw.replaceAll(r'\/', '/').replaceAll('&amp;', '&').trim();
+      // download=true variants serve an attachment/placeholder on some
+      // CDNs; the plain URL is the stream.
+      s = s
+          .replaceAll(RegExp(r'[?&]download=true'), '')
+          .replaceAll(RegExp(r'[?&]download_filename=[^&]*'), '');
       if (s.startsWith('//')) s = 'https:$s';
       if (s.startsWith('/')) {
         try {
@@ -147,7 +251,11 @@ abstract final class Streams {
       }
       if (!s.startsWith('http') || _isAd(s)) return;
       final l = s.toLowerCase();
-      if (!l.contains('.mp4') &&
+      // Trusted player fields (rank <= 1) may carry extension-less
+      // token URLs (mediaDefinitions); generic mining must show an
+      // extension. Probing still validates content-type either way.
+      if (rank >= 2 &&
+          !l.contains('.mp4') &&
           !l.contains('.m3u8') &&
           !l.contains('.webm') &&
           !l.contains('get_file')) {
@@ -180,6 +288,13 @@ abstract final class Streams {
         1,
       ),
       (RegExp(r'"contentUrl"\s*:\s*"([^"]+)"'), 1),
+      // mediaDefinitions / JW-style JSON: "videoUrl":"...mp4"
+      (
+        RegExp(
+          r'''"(?:videoUrl|video_url|streamUrl|stream_url|hlsUrl|mp4Url)"\s*:\s*"([^"]+)"''',
+        ),
+        1,
+      ),
       (
         RegExp(
           r'''(?:file|src|source|url)\s*[:=]\s*['"](https?://[^'"]+\.(?:mp4|m3u8|webm)(?:\?[^'"]*)?)['"]''',
@@ -216,19 +331,17 @@ abstract final class Streams {
       } catch (_) {}
     }
 
-    final list =
-        found.entries
-            .map(
-              (e) =>
-                  StreamCandidate(e.key, _group(e.key), _label(e.key), e.value),
-            )
-            .toList()
-          ..sort((a, b) {
-            final r = a.rank.compareTo(b.rank);
-            return r != 0
-                ? r
-                : _qualityScore(b.url).compareTo(_qualityScore(a.url));
-          });
+    final list = found.entries
+        .map(
+          (e) => StreamCandidate(e.key, _group(e.key), _label(e.key), e.value),
+        )
+        .toList()
+      ..sort((a, b) {
+        final r = a.rank.compareTo(b.rank);
+        return r != 0
+            ? r
+            : _qualityScore(b.url).compareTo(_qualityScore(a.url));
+      });
     return list;
   }
 
@@ -261,12 +374,29 @@ abstract final class Streams {
 
   /// Resolve + validate. [expectedSeconds] rejects ad-sized files:
   /// a real video of N minutes is never a 2 MB file.
+  static final Map<String, Future<Resolved>> _flight = {};
+
   static Future<Resolved> resolve(
+    String pageUrl, {
+    int expectedSeconds = 0,
+  }) {
+    // One in-flight resolve per page: rebuilds/double-taps share it
+    // instead of re-fetching the watch page and re-probing streams.
+    return _flight.putIfAbsent(pageUrl, () async {
+      try {
+        return await _resolveCached(pageUrl, expectedSeconds: expectedSeconds);
+      } finally {
+        _flight.remove(pageUrl);
+      }
+    });
+  }
+
+  static Future<Resolved> _resolveCached(
     String pageUrl, {
     int expectedSeconds = 0,
   }) async {
     final hit = _cache[pageUrl];
-    if (hit != null && DateTime.now().difference(hit.at) < _cacheTtl) {
+    if (hit != null && DateTime.now().difference(hit.at) < hit.r.ttl) {
       _cache.remove(pageUrl);
       _cache[pageUrl] = hit; // most recently used
       return hit.r;
@@ -286,6 +416,22 @@ abstract final class Streams {
     int expectedSeconds = 0,
   }) async {
     final embed = embedGuess(pageUrl);
+    // Per-site verified methods first; generic mining is the fallback.
+    final site = await _resolveSite(pageUrl);
+    if (site != null && site.candidates.isNotEmpty) {
+      final valid = await _probeBatch(
+        site.candidates.take(8).toList(),
+        pageUrl,
+        expectedSeconds,
+      );
+      // Strict CDNs (fullporner rejects some egress IPs outright)
+      // must not erase a verified extraction: unprobed trusted
+      // candidates still go to the player, which is the real test.
+      final pool = valid.isNotEmpty ? valid : site.candidates;
+      final seen = <String>{};
+      final same = pool.where((c) => seen.add(c.label)).toList();
+      return Resolved(same, embed, ttl: site.ttl);
+    }
     var candidates = <StreamCandidate>[];
     final r = await get(
       pageUrl,
@@ -301,25 +447,25 @@ abstract final class Streams {
       );
       if (er != null) candidates = await _extractAsync(er.body, embed);
     }
+    candidates = await _expandJsonEndpoints(candidates, pageUrl);
     if (candidates.isEmpty) return Resolved(const [], embed);
 
-    // Probe the top candidates in parallel; keep validated ones.
-    final top = candidates.take(8).toList();
-    final probes = await Future.wait(top.map((c) => probe(c.url, pageUrl)));
-    final valid = <StreamCandidate>[];
-    for (var i = 0; i < top.length; i++) {
-      final p = probes[i];
-      if (!p.ok) continue;
-      // Size sanity: expected >= 3 min but file < 3 MB => ad/preview.
-      if (expectedSeconds >= 180 && p.bytes > 0 && p.bytes < 3 * 1024 * 1024)
-        continue;
-      valid.add(top[i]);
+    // Probe in batches; keep validated ones. Poster/preview candidates
+    // can fill the first batch (youporn/tube8) while the real stream
+    // sits lower, so a second batch runs only if the first found none.
+    var top = candidates.take(8).toList();
+    var valid = await _probeBatch(top, pageUrl, expectedSeconds);
+    for (var off = 8;
+        valid.isEmpty && off < 24 && off < candidates.length;
+        off += 8) {
+      final more = candidates.skip(off).take(8).toList();
+      valid = await _probeBatch(more, pageUrl, expectedSeconds);
+      if (valid.isNotEmpty) top = more;
     }
     // If probing killed everything (strict CDN), fall back to unprobed
     // trusted-rank candidates rather than showing nothing.
-    final pool = valid.isNotEmpty
-        ? valid
-        : top.where((c) => c.rank <= 1).toList();
+    final pool =
+        valid.isNotEmpty ? valid : top.where((c) => c.rank <= 1).toList();
     if (pool.isEmpty) return Resolved(const [], embed);
 
     // Best group = group of the highest-ranked candidate; qualities of
@@ -332,5 +478,487 @@ abstract final class Streams {
     same.retainWhere((c) => seen.add(c.label));
     final rest = pool.where((c) => c.group != bestGroup).toList();
     return Resolved([...same, ...rest], embed);
+  }
+
+  /// mediaDefinitions sites (redtube/youporn/tube8): the trusted
+  /// videoUrl is a JSON endpoint returning [{quality, videoUrl}...].
+  /// Fetch it (referer + cookie) and mine the real stream URLs.
+  static Future<List<StreamCandidate>> _expandJsonEndpoints(
+    List<StreamCandidate> candidates,
+    String pageUrl,
+  ) async {
+    final endpoints = candidates
+        .where((c) =>
+            c.rank <= 1 &&
+            !c.url.toLowerCase().contains('.mp4') &&
+            !c.url.toLowerCase().contains('.m3u8') &&
+            !c.url.toLowerCase().contains('get_file'))
+        .take(2)
+        .toList();
+    if (endpoints.isEmpty) return candidates;
+    final expanded = <StreamCandidate>[];
+    for (final e in endpoints) {
+      final r = await get(e.url,
+          referer: pageUrl, timeout: const Duration(seconds: 8));
+      if (r == null) continue;
+      for (final c in extract(r.body, pageUrl)) {
+        expanded.add(StreamCandidate(c.url, c.group, c.label, 0));
+      }
+    }
+    if (expanded.isEmpty) return candidates;
+    final seen = <String>{};
+    return [
+      ...expanded.where((c) => seen.add(c.url)),
+      ...candidates.where((c) => seen.add(c.url)),
+    ];
+  }
+
+  // ---- Per-site verified methods (2026-12-19, see *_NOTES.md) ----
+
+  static Future<Resolved?> _resolveSite(String pageUrl) async {
+    final host = Uri.tryParse(pageUrl)?.host.toLowerCase() ?? '';
+    try {
+      if (host.contains('eporner')) return await _eporner(pageUrl);
+      if (host.contains('fullporner')) return await _fullporner(pageUrl);
+      if (host.contains('thotchicks')) return await _thotchicks(pageUrl);
+      if (host.contains('youjizz')) return await _youjizz(pageUrl);
+      if (host.contains('hornyleak')) return await _hornyleak(pageUrl);
+      if (host.contains('influencersgonewild')) {
+        return await _influencers(pageUrl);
+      }
+      if (host.contains('leakporner')) return await _leakporner(pageUrl);
+      if (host.contains('leakslove')) return await _leakslove(pageUrl);
+    } catch (_) {
+      return null; // generic mining remains the fallback
+    }
+    return null;
+  }
+
+  static int _heightOf(String label) =>
+      int.tryParse(RegExp(r'(\d+)').firstMatch(label)?.group(1) ?? '') ?? 0;
+
+  static List<StreamCandidate> _sorted(List<StreamCandidate> list) =>
+      list..sort((a, b) => _heightOf(b.label).compareTo(_heightOf(a.label)));
+
+  /// eporner: page hash (32 hex) -> 4x8 hex chunks -> base36 joined
+  /// -> GET /xhr/video/{id}?hash=... -> sources.mp4/hls. Signed URLs
+  /// live ~2h; available must be true (failure still carries stubs).
+  static String epornerDerivedHash(String h) => [
+        for (var i = 0; i < 32; i += 8)
+          int.parse(h.substring(i, i + 8), radix: 16).toRadixString(36),
+      ].join();
+
+  static Future<Resolved?> _eporner(String pageUrl) async {
+    final id = RegExp(r'video-([A-Za-z0-9]+)').firstMatch(pageUrl)?.group(1);
+    if (id == null) return null;
+    final page = await get(pageUrl,
+        referer: pageUrl, timeout: const Duration(seconds: 10));
+    if (page == null) return null;
+    final hash =
+        RegExp(r'''hash\s*[:=]\s*["']([\da-f]{32})''').firstMatch(page.body);
+    if (hash == null) return null;
+    final xhr = 'https://www.eporner.com/xhr/video/$id'
+        '?hash=${epornerDerivedHash(hash.group(1)!)}'
+        '&domain=www.eporner.com&pixelRatio=3&playerWidth=0&playerHeight=0'
+        '&fallback=false&embed=false&supportedFormats=hls,dash,vp9,mp4'
+        '&_=${DateTime.now().millisecondsSinceEpoch}';
+    final r =
+        await get(xhr, referer: pageUrl, timeout: const Duration(seconds: 10));
+    if (r == null) return null;
+    final j = jsonDecode(r.body);
+    if (j is! Map || j['available'] != true) return null;
+    final sources = j['sources'];
+    if (sources is! Map) return null;
+    final out = <StreamCandidate>[];
+    final mp4 = sources['mp4'];
+    if (mp4 is Map) {
+      mp4.forEach((label, info) {
+        final src = info is Map ? (info['src'] ?? '').toString() : '';
+        if (src.startsWith('http')) {
+          out.add(StreamCandidate(src, 'eporner:$id', '$label', 0,
+              referer: pageUrl));
+        }
+      });
+    }
+    final hls = sources['hls'];
+    if (hls is Map && hls['auto'] is Map) {
+      final src = (hls['auto']['src'] ?? '').toString();
+      if (src.startsWith('http')) {
+        out.add(StreamCandidate(src, 'eporner:$id', 'Auto', 0,
+            referer: pageUrl, hls: true));
+      }
+    }
+    if (out.isEmpty) return null;
+    return Resolved(_sorted(out), null, ttl: const Duration(minutes: 30));
+  }
+
+  /// fullporner: /player/{rawId}/{bitmask} iframe; real id = rawId
+  /// reversed; stream = xiaoshenke.net/vid/{id}/{quality} (302 to a
+  /// tokenized CDN URL, ~1h). Referer must be the site root.
+  static Future<Resolved?> _fullporner(String pageUrl) async {
+    final page = await get(pageUrl,
+        referer: 'https://fullporner.com/',
+        timeout: const Duration(seconds: 10));
+    if (page == null) return null;
+    final m = RegExp(r'/player/([^/"]+)/(\d+)').firstMatch(page.body);
+    if (m == null) return null;
+    final id = m.group(1)!.split('').reversed.join();
+    final bitmask = int.parse(m.group(2)!);
+    const qualities = {1: 360, 2: 480, 4: 720, 8: 1080};
+    final out = <StreamCandidate>[
+      for (final e in qualities.entries)
+        if (bitmask & e.key != 0)
+          StreamCandidate(
+            'https://xiaoshenke.net/vid/$id/${e.value}',
+            'fullporner:$id',
+            '${e.value}p',
+            0,
+            referer: 'https://fullporner.com/',
+          ),
+    ];
+    if (out.isEmpty) return null;
+    return Resolved(_sorted(out), null, ttl: const Duration(minutes: 20));
+  }
+
+  /// thotchicks: thotplay embed carries AES-encrypted videoURL
+  /// (CryptoJS/OpenSSL Salted__, passphrase in page, rotates every
+  /// fetch). Token TTL 120s: extract at play time, cache 45s max.
+  /// Segments demand the embed URL as Referer.
+  static Future<Resolved?> _thotchicks(String pageUrl) async {
+    final page = await get(pageUrl,
+        referer: pageUrl, timeout: const Duration(seconds: 10));
+    if (page == null) return null;
+    final id = RegExp(r'thotplay\.com/e/([A-Za-z0-9]+)').firstMatch(page.body);
+    if (id == null) return null;
+    final embed = 'https://thotplay.com/e/${id.group(1)}';
+    final r = await get(embed,
+        referer: pageUrl, timeout: const Duration(seconds: 10));
+    if (r == null) return null;
+    final encM =
+        RegExp(r'''videoURL\s*=\s*['"]([^'"]+)['"]''').firstMatch(r.body);
+    final keyM = RegExp(r'''decryptLink\([^,]+,\s*['"]([^'"]+)['"]''')
+        .firstMatch(r.body);
+    if (encM == null || keyM == null) return null;
+    final master = cryptoJsDecrypt(encM.group(1)!, keyM.group(1)!);
+    if (master == null || !master.startsWith('http')) return null;
+    // Variants from the master, each with its own token; fall back to
+    // the master itself (adaptive) when listing fails.
+    final out = <StreamCandidate>[];
+    final masterResp =
+        await get(master, referer: embed, timeout: const Duration(seconds: 8));
+    if (masterResp != null) {
+      final lines = masterResp.body.split('\n');
+      for (var i = 0; i < lines.length; i++) {
+        final res = RegExp(r'RESOLUTION=\d+x(\d+)').firstMatch(lines[i]);
+        if (res == null) continue;
+        for (var k = i + 1; k < lines.length; k++) {
+          final line = lines[k].trim();
+          if (line.isEmpty || line.startsWith('#')) continue;
+          final url = Uri.parse(master).resolve(line).toString();
+          out.add(StreamCandidate(
+              url, 'thotchicks:${id.group(1)}', '${res.group(1)}p', 0,
+              referer: embed, hls: true));
+          break;
+        }
+      }
+    }
+    if (out.isEmpty) {
+      out.add(StreamCandidate(master, 'thotchicks:${id.group(1)}', 'Auto', 0,
+          referer: embed, hls: true));
+    }
+    return Resolved(_sorted(out), null, ttl: const Duration(seconds: 45));
+  }
+
+  /// CryptoJS AES passphrase decrypt: OpenSSL Salted__ payload,
+  /// EVP_BytesToKey (MD5, 1 iteration) -> AES-256 key + IV, CBC/PKCS7.
+  static String? cryptoJsDecrypt(String base64Payload, String passphrase) {
+    try {
+      final raw = base64Decode(base64Payload);
+      if (raw.length < 16 ||
+          utf8.decode(raw.sublist(0, 8), allowMalformed: true) != 'Salted__') {
+        return null;
+      }
+      final salt = raw.sublist(8, 16);
+      final cipherText = raw.sublist(16);
+      final pass = utf8.encode(passphrase);
+      final derived = BytesBuilder();
+      var prev = <int>[];
+      while (derived.length < 48) {
+        prev = crypto.md5.convert([...prev, ...pass, ...salt]).bytes;
+        derived.add(prev);
+      }
+      final dk = derived.takeBytes();
+      final aes = enc.Encrypter(
+        enc.AES(enc.Key(Uint8List.fromList(dk.sublist(0, 32))),
+            mode: enc.AESMode.cbc),
+      );
+      return aes.decrypt(
+        enc.Encrypted(Uint8List.fromList(cipherText)),
+        iv: enc.IV(Uint8List.fromList(dk.sublist(32, 48))),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// youjizz: dataEncodings JSON in page, signed mp4 + HLS per
+  /// quality (~24h). HLS entries contain '_hls' in the filename.
+  static Future<Resolved?> _youjizz(String pageUrl) async {
+    final page = await get(pageUrl,
+        referer: 'https://www.youjizz.com/',
+        timeout: const Duration(seconds: 10));
+    if (page == null) return null;
+    final m = RegExp(r'var dataEncodings\s*=\s*(\[.*?\]);', dotAll: true)
+        .firstMatch(page.body);
+    if (m == null) return null;
+    final list = jsonDecode(m.group(1)!);
+    if (list is! List) return null;
+    final group = 'youjizz:${Uri.parse(pageUrl).path}';
+    final out = <StreamCandidate>[];
+    for (final e in list) {
+      if (e is! Map) continue;
+      var file = (e['filename'] ?? '').toString();
+      if (file.startsWith('//')) file = 'https:$file';
+      if (!file.startsWith('http') || _isAd(file)) continue;
+      final name = (e['name'] ?? '').toString();
+      final isHls = file.contains('_hls');
+      // Prefer progressive mp4 (downloadable, Range-verified); keep
+      // the Auto HLS as adaptive fallback. Per-quality HLS duplicates
+      // the mp4 labels, so skip those.
+      if (isHls && name != 'Auto') continue;
+      out.add(StreamCandidate(
+        file,
+        group,
+        name.isEmpty ? _label(file) : name,
+        0,
+        referer: 'https://www.youjizz.com/',
+        hls: isHls,
+      ));
+    }
+    if (out.isEmpty) return null;
+    return Resolved(_sorted(out), null, ttl: const Duration(hours: 2));
+  }
+
+  /// hornyleak: /embed/{id}/ -> hdplayer.gives embed -> JW file:
+  /// HLS master (extension-less, segments disguised as .txt TS).
+  static Future<Resolved?> _hornyleak(String pageUrl) async {
+    final id = RegExp(r'/video/(\d+)/').firstMatch(pageUrl)?.group(1);
+    if (id == null) return null;
+    final embedUrl = 'https://www.hornyleak.tv/embed/$id/';
+    final embed = await get(embedUrl,
+        referer: pageUrl, timeout: const Duration(seconds: 10));
+    if (embed == null) return null;
+    final player =
+        RegExp(r'''<iframe[^>]+src=["'](https://[^"']+/embed/[^"']+)["']''')
+            .firstMatch(embed.body);
+    if (player == null) return null;
+    final playerUrl = player.group(1)!;
+    var r = await get(playerUrl,
+        referer: embedUrl, timeout: const Duration(seconds: 15));
+    r ??= await get(playerUrl,
+        referer: embedUrl, timeout: const Duration(seconds: 15));
+    if (r == null) return null;
+    final file = RegExp(
+            r'''file:\s*["'](https://[^"']+)["']\s*,\s*type:\s*["']hls["']''')
+        .firstMatch(r.body);
+    if (file == null) return null;
+    return Resolved(
+      [
+        StreamCandidate(file.group(1)!, 'hornyleak:$id', 'Auto', 0,
+            referer: playerUrl, hls: true),
+      ],
+      null,
+      ttl: const Duration(minutes: 30),
+    );
+  }
+
+  /// influencersgonewild: direct mp4, but stored CDN host is often
+  /// dead — the page's own JS rewrites to cdn04/cdn05. Referer must
+  /// be non-www. Photo-only posts return null (generic fallback).
+  static Future<Resolved?> _influencers(String pageUrl) async {
+    final page = await get(pageUrl,
+        referer: 'https://influencersgonewild.com/',
+        timeout: const Duration(seconds: 10));
+    if (page == null) return null;
+    final m = RegExp(
+            r'''<video[^>]*>\s*<source\s+src=["']([^"']+)["'][^>]*type=["']video/mp4["']''')
+        .firstMatch(page.body);
+    final raw = m?.group(1) ??
+        RegExp(r'''(https://cdn\d+\.influencersgonewild\.net/videos/[^"']+\.mp4)''')
+            .firstMatch(page.body)
+            ?.group(1);
+    if (raw == null) return null;
+    final hosts =
+        RegExp(r'cdn_hosts\s*=\s*\[([^\]]+)\]').firstMatch(page.body)?.group(1);
+    final live = hosts == null
+        ? ['cdn05', 'cdn04']
+        : RegExp(r'"(cdn\d+)"')
+            .allMatches(hosts)
+            .map((e) => e.group(1)!)
+            .toList();
+    if (live.isEmpty) live.addAll(['cdn05', 'cdn04']);
+    final path = Uri.parse(raw).path;
+    final out = <StreamCandidate>[
+      for (var i = 0; i < live.length; i++)
+        StreamCandidate(
+          'https://${live[i]}.influencersgonewild.net$path',
+          'igw:$path',
+          i == 0 ? 'Original' : 'Mirror',
+          i,
+          referer: pageUrl,
+        ),
+    ];
+    return Resolved(out, null, ttl: const Duration(hours: 2));
+  }
+
+  /// leakporner: kau API (nonce from page) -> vidara embed ->
+  /// vidara.to/api/stream -> HLS (segments disguised as .woff2).
+  static Future<Resolved?> _leakporner(String pageUrl) async {
+    final page = await get(pageUrl,
+        referer: 'https://tv.leakporner.com/',
+        timeout: const Duration(seconds: 10));
+    if (page == null) return null;
+    final postId =
+        RegExp(r'id="kauvideo"[^>]*data-post-id="(\d+)"').firstMatch(page.body);
+    final cfg = RegExp(r'kauCfg\s*=\s*(\{[^}]+\})').firstMatch(page.body);
+    if (postId == null || cfg == null) return null;
+    final cfgJson = jsonDecode(cfg.group(1)!.replaceAll(r'\/', '/'));
+    final api = (cfgJson['api'] ?? '').toString();
+    final nonce = (cfgJson['nonce'] ?? '').toString();
+    if (api.isEmpty || nonce.isEmpty) return null;
+    final players = RegExp(r'data-player="(player\d+)"')
+        .allMatches(page.body)
+        .map((e) => e.group(1)!)
+        .toSet();
+    // player3 (vidara) is the verified path; others are unverified
+    // embeds, so only player3 is attempted before generic fallback.
+    if (players.isNotEmpty && !players.contains('player3')) return null;
+    final kau = await postJson(
+      api,
+      {'id': postId.group(1), 'p': 'player3'},
+      referer: pageUrl,
+      extraHeaders: {
+        'X-WP-Nonce': nonce,
+        'Origin': 'https://tv.leakporner.com',
+      },
+    );
+    if (kau == null) return null;
+    final embedUrl = (jsonDecode(kau.body)['u'] ?? '').toString();
+    final code = Uri.tryParse(embedUrl)?.pathSegments.lastOrNull;
+    if (code == null || code.isEmpty) return null;
+    final vidara = await postJson(
+      'https://vidara.to/api/stream',
+      {'filecode': code, 'device': 'ios', 'codecs': <String>[]},
+      referer: embedUrl,
+      extraHeaders: {'Origin': 'https://vidara.to'},
+    );
+    if (vidara == null) return null;
+    final stream = (jsonDecode(vidara.body)['streaming_url'] ?? '').toString();
+    if (!stream.startsWith('http')) return null;
+    return Resolved(
+      [
+        StreamCandidate(stream, 'leakporner:${postId.group(1)}', 'Auto', 0,
+            referer: embedUrl, hls: true),
+      ],
+      null,
+      ttl: const Duration(minutes: 10),
+    );
+  }
+
+  /// leakslove: PLAYER 02 (lplaygo -> luplaylu) Dean Edwards packed
+  /// JW config -> HLS master (AES-128 segments, standard). Token
+  /// rotates per fetch: extract at play time, short cache.
+  static Future<Resolved?> _leakslove(String pageUrl) async {
+    final page = await get(pageUrl,
+        referer: 'https://leakslove.com/',
+        timeout: const Duration(seconds: 10));
+    if (page == null) return null;
+    final tabs = RegExp(r'''<a[^>]+class="myLink"[^>]+href=["']([^"']+)["']''')
+        .allMatches(page.body)
+        .map((e) => e.group(1)!)
+        .toList();
+    final embedUrl = tabs.where((u) => u.contains('lplaygo')).firstOrNull ??
+        (tabs.length > 1 ? tabs[1] : null);
+    if (embedUrl == null) return null;
+    final embed = await get(embedUrl,
+        referer: pageUrl, timeout: const Duration(seconds: 15));
+    if (embed == null) return null;
+    final unpacked = unpackDeanEdwards(embed.body);
+    if (unpacked == null) return null;
+    final file =
+        RegExp(r'''sources:\[\{file:"([^"]+)"\}''').firstMatch(unpacked);
+    if (file == null) return null;
+    return Resolved(
+      [
+        StreamCandidate(file.group(1)!, 'leakslove:$embedUrl', 'Auto', 0,
+            referer: embedUrl, hls: true),
+      ],
+      null,
+      ttl: const Duration(minutes: 10),
+    );
+  }
+
+  /// Dean Edwards packer unpack (no eval): parse p/a/c/k args and
+  /// substitute base-a word tokens, highest index first.
+  static String? unpackDeanEdwards(String html) {
+    final start = html.indexOf('eval(function(p,a,c,k,e,d)');
+    if (start < 0) return null;
+    final tail = html.substring(start);
+    // Args: ('<p>',<a>,<c>,'<k>'.split('|'))
+    final m = RegExp(
+      r"""\('((?:\\.|[^'\\])*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:\\.|[^'\\])*)'\.split\('\|'\)""",
+      dotAll: true,
+    ).firstMatch(tail);
+    if (m == null) return null;
+    String unescape(String s) => s
+        .replaceAll(r"\'", "'")
+        .replaceAll(r'\"', '"')
+        .replaceAll(r'\\', r'\')
+        .replaceAllMapped(
+          RegExp(r'\\u([0-9a-fA-F]{4})'),
+          (e) => String.fromCharCode(int.parse(e.group(1)!, radix: 16)),
+        );
+    var p = unescape(m.group(1)!);
+    final a = int.parse(m.group(2)!);
+    final c = int.parse(m.group(3)!);
+    final k = unescape(m.group(4)!).split('|');
+    String token(int i) {
+      const digits =
+          '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+      if (i == 0) return '0';
+      var s = '';
+      var n = i;
+      while (n > 0) {
+        s = digits[n % a] + s;
+        n ~/= a;
+      }
+      return s;
+    }
+
+    for (var i = c - 1; i >= 0; i--) {
+      if (i < k.length && k[i].isNotEmpty) {
+        p = p.replaceAll(RegExp(r'\b' + RegExp.escape(token(i)) + r'\b'), k[i]);
+      }
+    }
+    return p;
+  }
+
+  static Future<List<StreamCandidate>> _probeBatch(
+    List<StreamCandidate> batch,
+    String pageUrl,
+    int expectedSeconds,
+  ) async {
+    final probes = await Future.wait(
+      batch.map((c) => probe(c.url, c.referer.isEmpty ? pageUrl : c.referer)),
+    );
+    final valid = <StreamCandidate>[];
+    for (var i = 0; i < batch.length; i++) {
+      final p = probes[i];
+      if (!p.ok) continue;
+      if (expectedSeconds >= 180 && p.bytes > 0 && p.bytes < 3 * 1024 * 1024)
+        continue;
+      valid.add(batch[i]);
+    }
+    return valid;
   }
 }

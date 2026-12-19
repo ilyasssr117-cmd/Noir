@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import 'buttons.dart';
+import 'progress.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -33,11 +34,7 @@ Future<void> playerOrientation({bool portrait = false}) async {
   } catch (_) {}
 }
 
-String fmtTime(Duration d) {
-  final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
-  final mm = h > 0 ? m.toString().padLeft(2, '0') : '$m';
-  return '${h > 0 ? '$h:' : ''}$mm:${s.toString().padLeft(2, '0')}';
-}
+String fmtTime(Duration d) => fmtProgressTime(d);
 
 /// Fullscreen player. Correct aspect always; controls inside the video.
 class PlayerPage extends StatefulWidget {
@@ -322,44 +319,7 @@ class _PlayerPageState extends State<PlayerPage> {
           left: 16 + context.safe.left,
           right: 16 + context.safe.right,
           bottom: context.safe.bottom + 10,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              VideoProgressIndicator(
-                c,
-                allowScrubbing: true,
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                colors: const VideoProgressColors(
-                  playedColor: N.red,
-                  bufferedColor: Colors.white38,
-                  backgroundColor: Colors.white24,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      fmtTime(v.position),
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '-${fmtTime(v.duration - v.position < Duration.zero ? Duration.zero : v.duration - v.position)}',
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+          child: ControllerProgressBar(controller: c, labelFontSize: 12),
         ),
       ],
     );

@@ -72,11 +72,11 @@ class _HomePageState extends State<HomePage> {
         ),
         SliverToBoxAdapter(
           child: SizedBox(
-            height: 52,
+            height: 46,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               physics: scrollPhysics,
-              padding: EdgeInsets.symmetric(horizontal: m, vertical: 8),
+              padding: EdgeInsets.symmetric(horizontal: m, vertical: 5),
               itemCount: kCategories.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (_, i) {
@@ -105,7 +105,7 @@ class _HomePageState extends State<HomePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const SectionTitle('Continue Watching', top: 16),
+                  const SectionTitle('Continue Watching', top: 12, bottom: 10),
                   SizedBox(
                     height: cellHeight(context, w),
                     child: ListView.separated(
@@ -129,7 +129,7 @@ class _HomePageState extends State<HomePage> {
             );
           },
         ),
-        SliverToBoxAdapter(child: SectionTitle(_category, top: 28)),
+        SliverToBoxAdapter(child: SectionTitle(_category, top: 18, bottom: 10)),
         if (_loading && _videos.isEmpty)
           const SliverSkeletonGrid()
         else if (_videos.isEmpty)

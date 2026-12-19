@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart'
-    show CupertinoPageRoute, CupertinoSliverNavigationBar, CupertinoThemeData;
+    show CupertinoPageRoute, CupertinoThemeData;
 import 'package:flutter/material.dart';
 
 /// NOIR on iOS conventions: true black, system grays, hairline separators,
@@ -10,7 +10,6 @@ import 'package:flutter/material.dart';
 abstract final class N {
   static const red = Color(0xFFFF1E3C); // NOIR signal red
   static const redDark = Color(0xFFD90429); // fills that carry white text
-  static const green = Color(0xFF30D158);
 
   static bool dark = true;
 
@@ -41,24 +40,24 @@ abstract final class N {
 
   static const rCard = 12.0; // artwork corner
   static const rField = 12.0;
-  static const dockBar = 62.0; // floating glass dock height
+  static const dockBar = 58.0; // floating glass dock height
 
   static TextStyle get title => TextStyle(
-        fontSize: 34,
+        fontSize: 28,
         height: 1.1,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.4,
         color: text,
       );
   static TextStyle get head => TextStyle(
-        fontSize: 22,
+        fontSize: 20,
         height: 1.2,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.3,
         color: text,
       );
   static TextStyle get card => TextStyle(
-        fontSize: 14,
+        fontSize: 13.5,
         height: 1.25,
         fontWeight: FontWeight.w500,
         color: text,
@@ -66,7 +65,7 @@ abstract final class N {
   static TextStyle get body =>
       TextStyle(fontSize: 15, height: 1.35, color: sub);
   static TextStyle get label =>
-      TextStyle(fontSize: 17, height: 1.25, color: text);
+      TextStyle(fontSize: 16, height: 1.25, color: text);
   static TextStyle get caption =>
       TextStyle(fontSize: 12, height: 1.3, color: sub);
   static TextStyle get overline => const TextStyle(
@@ -265,15 +264,69 @@ const scrollPhysics = BouncingScrollPhysics(
   parent: AlwaysScrollableScrollPhysics(),
 );
 
-/// Large-title navigation bar used by every tab. Collapses to an inline
-/// translucent bar on scroll, like system apps.
+/// Compact glass navigation bar: 28pt title, blurred translucent
+/// background, hairline bottom. No huge empty large-title area.
 Widget navBar(String title, {bool grouped = false}) {
-  final bg = grouped ? N.groupBg : N.bg;
-  return CupertinoSliverNavigationBar(
-    largeTitle: Text(title, style: TextStyle(color: N.text)),
-    backgroundColor: bg.withValues(alpha: 0.86),
-    border: Border(bottom: BorderSide(color: N.line, width: 0.33)),
-    automaticallyImplyLeading: false,
-    transitionBetweenRoutes: false,
+  return SliverPersistentHeader(
+    pinned: true,
+    delegate: _NavHeader(title, grouped),
   );
+}
+
+class _NavHeader extends SliverPersistentHeaderDelegate {
+  const _NavHeader(this.title, this.grouped);
+  final String title;
+  final bool grouped;
+
+  @override
+  double get minExtent => 52;
+  @override
+  double get maxExtent => 64;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
+    final t = (shrinkOffset / (maxExtent - minExtent)).clamp(0.0, 1.0);
+    final bg = grouped ? N.groupBg : N.bg;
+    final opaque = MediaQuery.highContrastOf(context);
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: bg.withValues(alpha: opaque ? 1 : 0.72 + 0.2 * t),
+            border: Border(
+              bottom: BorderSide(
+                color: N.line.withValues(alpha: t),
+                width: 0.5,
+              ),
+            ),
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding:
+                  EdgeInsets.fromLTRB(context.margin, 0, context.margin, 6),
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 28 - 6 * t,
+                    height: 1.1,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.4,
+                    color: N.text,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(_NavHeader old) =>
+      title != old.title || grouped != old.grouped;
 }
