@@ -24,9 +24,30 @@ class Downloads extends ChangeNotifier {
   static const _live = MethodChannel('noir/download_activity');
   final List<DownloadTask> tasks = [];
 
+  /// Stable file name across launches (String.hashCode is not guaranteed
+  /// to be), so a downloaded video can be found and played offline.
+  static String fileNameFor(VideoItem video) {
+    var h = 0x811c9dc5;
+    for (final c in video.key.codeUnits) {
+      h ^= c;
+      h = (h * 0x01000193) & 0xFFFFFFFF;
+    }
+    return 'noir_${h.toRadixString(16)}.mp4';
+  }
+
+  Future<File?> localFile(VideoItem video) async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}/${fileNameFor(video)}');
+      if (await f.exists() && await f.length() > 0) return f;
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> download(VideoItem video) async {
     if (tasks.any((t) => t.video.key == video.key && !t.done && !t.failed))
       return;
+    tasks.removeWhere((t) => t.video.key == video.key && t.failed);
     final task = DownloadTask(video);
     tasks.insert(0, task);
     notifyListeners();
@@ -45,7 +66,8 @@ class Downloads extends ChangeNotifier {
           .url;
       if (stream.isEmpty) throw StateError('no stream');
       final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/noir_${video.key.hashCode.abs()}.mp4');
+      final file = File('${dir.path}/${fileNameFor(video)}');
+      final part = File('${file.path}.part');
       final req = http.Request('GET', Uri.parse(stream));
       req.headers.addAll(headers(video.url)); // Referer always
       final resp = await req.send();
@@ -55,21 +77,25 @@ class Downloads extends ChangeNotifier {
       final total = resp.contentLength ?? 0;
       var received = 0;
       var lastNotify = 0;
-      final sink = file.openWrite();
-      await for (final chunk in resp.stream) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          task.progress = received / total;
-          final pct = (task.progress * 100).floor();
-          if (pct != lastNotify) {
-            lastNotify = pct;
-            notifyListeners();
-            _liveActivity(video.title, task.progress);
+      final sink = part.openWrite();
+      try {
+        await for (final chunk in resp.stream) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            task.progress = received / total;
+            final pct = (task.progress * 100).floor();
+            if (pct != lastNotify) {
+              lastNotify = pct;
+              notifyListeners();
+              _liveActivity(video.title, task.progress);
+            }
           }
         }
+      } finally {
+        await sink.close();
       }
-      await sink.close();
+      await part.rename(file.path);
       task.done = true;
       task.progress = 1;
       Store.instance.addDownload(video);
@@ -81,12 +107,10 @@ class Downloads extends ChangeNotifier {
   }
 
   void _liveActivity(String title, double progress, {bool end = false}) {
-    _live
-        .invokeMethod('update', {
-          'title': title,
-          'progress': progress,
-          'end': end,
-        })
-        .catchError((_) => null);
+    _live.invokeMethod('update', {
+      'title': title,
+      'progress': progress,
+      'end': end,
+    }).catchError((_) => null);
   }
 }

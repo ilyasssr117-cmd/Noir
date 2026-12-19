@@ -36,9 +36,8 @@ abstract final class N {
   static Color get faint => const Color(0xFF8E8E93);
 
   /// Translucent fill of every glass surface (dock, toast).
-  static Color get glass => dark
-      ? const Color(0xB30C0C0E)
-      : const Color(0xCCF7F7F9);
+  static Color get glass =>
+      dark ? const Color(0xB30C0C0E) : const Color(0xCCF7F7F9);
 
   static const rCard = 12.0; // artwork corner
   static const rField = 12.0;
@@ -149,7 +148,8 @@ class _ToastPill extends StatelessWidget {
       curve: Curves.easeOut,
       builder: (_, t, child) => Opacity(
         opacity: t,
-        child: Transform.translate(offset: Offset(0, (1 - t) * 10), child: child),
+        child:
+            Transform.translate(offset: Offset(0, (1 - t) * 10), child: child),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(22),
@@ -158,8 +158,9 @@ class _ToastPill extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             decoration: BoxDecoration(
-              color: (N.dark ? const Color(0xFF2C2C2E) : const Color(0xFFF2F2F7))
-                  .withValues(alpha: 0.92),
+              color:
+                  (N.dark ? const Color(0xFF2C2C2E) : const Color(0xFFF2F2F7))
+                      .withValues(alpha: 0.92),
               borderRadius: BorderRadius.circular(22),
               border: Border.all(color: N.line, width: 0.33),
             ),
@@ -180,8 +181,39 @@ class _ToastPill extends StatelessWidget {
   }
 }
 
+/// Carries the effective brightness down the tree. Widgets that read the
+/// global [N] palette depend on this, so a Dark/Light switch rebuilds them
+/// with the new palette instead of leaving the previous one on screen.
+class BrightnessScope extends InheritedWidget {
+  const BrightnessScope({
+    super.key,
+    required this.brightness,
+    required super.child,
+  });
+
+  final Brightness brightness;
+
+  static Brightness of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<BrightnessScope>()
+          ?.brightness ??
+      Theme.of(context).brightness;
+
+  @override
+  bool updateShouldNotify(BrightnessScope old) => brightness != old.brightness;
+}
+
+/// Pure: building a theme must NOT mutate [N.dark]. MaterialApp builds the
+/// light and dark themes back to back, so a side effect here left the
+/// global palette describing whichever theme was built last — the exact
+/// Dark-selected-but-light-UI bug. [N.dark] is set once, from the
+/// effective brightness, in the app builder.
 ThemeData noirTheme(Brightness b) {
-  N.dark = b == Brightness.dark;
+  final dark = b == Brightness.dark;
+  final bg = dark ? const Color(0xFF000000) : Colors.white;
+  final surface = dark ? const Color(0xFF1C1C1E) : Colors.white;
+  final line = dark ? const Color(0xFF38383A) : const Color(0xFFD1D1D6);
+  final text = dark ? Colors.white : Colors.black;
   final base = ThemeData(
     useMaterial3: true,
     brightness: b,
@@ -189,27 +221,27 @@ ThemeData noirTheme(Brightness b) {
     highlightColor: Colors.transparent,
   );
   return base.copyWith(
-    scaffoldBackgroundColor: N.bg,
-    colorScheme: base.colorScheme.copyWith(primary: N.red, surface: N.surface),
+    scaffoldBackgroundColor: bg,
+    colorScheme: base.colorScheme.copyWith(primary: N.red, surface: surface),
     cupertinoOverrideTheme: CupertinoThemeData(
       brightness: b,
       primaryColor: N.red,
-      scaffoldBackgroundColor: N.bg,
+      scaffoldBackgroundColor: bg,
     ),
     appBarTheme: AppBarTheme(
-      backgroundColor: N.bg.withValues(alpha: 0.86),
-      foregroundColor: N.text,
+      backgroundColor: bg.withValues(alpha: 0.86),
+      foregroundColor: text,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
-      shape: Border(bottom: BorderSide(color: N.line, width: 0.33)),
+      shape: Border(bottom: BorderSide(color: line, width: 0.33)),
       titleTextStyle: TextStyle(
         fontSize: 17,
         fontWeight: FontWeight.w600,
-        color: N.text,
+        color: text,
       ),
     ),
-    dividerTheme: DividerThemeData(color: N.line, thickness: 0.5, space: 0.5),
+    dividerTheme: DividerThemeData(color: line, thickness: 0.5, space: 0.5),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: N.red),
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith(

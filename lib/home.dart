@@ -94,7 +94,9 @@ class _HomePageState extends State<HomePage> {
         ListenableBuilder(
           listenable: store,
           builder: (_, __) {
-            if (store.history.isEmpty) {
+            final history =
+                store.history.where((v) => v.thumb.trim().isNotEmpty).toList();
+            if (history.isEmpty) {
               return const SliverToBoxAdapter(child: SizedBox.shrink());
             }
             final w =
@@ -110,14 +112,14 @@ class _HomePageState extends State<HomePage> {
                       scrollDirection: Axis.horizontal,
                       physics: scrollPhysics,
                       padding: EdgeInsets.symmetric(horizontal: m),
-                      itemCount: store.history.take(10).length,
+                      itemCount: history.take(10).length,
                       separatorBuilder: (_, __) => const SizedBox(width: 14),
                       itemBuilder: (_, i) => SizedBox(
                         width: w,
                         child: VideoCard(
                           memWidth: 660,
-                          video: store.history[i],
-                          related: store.history,
+                          video: history[i],
+                          related: history,
                         ),
                       ),
                     ),

@@ -293,7 +293,10 @@ SliverGridDelegate videoGridDelegate(BuildContext context) {
 
 class VideoCard extends StatelessWidget {
   const VideoCard(
-      {super.key, required this.video, this.related = const [], this.memWidth = 520});
+      {super.key,
+      required this.video,
+      this.related = const [],
+      this.memWidth = 520});
   final VideoItem video;
   final List<VideoItem> related;
   final int memWidth;
@@ -406,6 +409,7 @@ class VideoGrid extends StatelessWidget {
   final List<VideoItem>? related;
   @override
   Widget build(BuildContext context) {
+    final shown = videos.where((v) => v.thumb.trim().isNotEmpty).toList();
     return GridView.builder(
       physics: scrollPhysics,
       padding: EdgeInsets.fromLTRB(
@@ -415,9 +419,9 @@ class VideoGrid extends StatelessWidget {
         context.dockInset,
       ),
       gridDelegate: videoGridDelegate(context),
-      itemCount: videos.length,
+      itemCount: shown.length,
       itemBuilder: (_, i) =>
-          VideoCard(video: videos[i], related: related ?? videos),
+          VideoCard(video: shown[i], related: related ?? shown),
     );
   }
 }
@@ -434,6 +438,7 @@ class SliverVideoGrid extends StatelessWidget {
   final double top;
   @override
   Widget build(BuildContext context) {
+    final shown = videos.where((v) => v.thumb.trim().isNotEmpty).toList();
     return SliverPadding(
       padding: EdgeInsets.fromLTRB(
         context.margin,
@@ -443,9 +448,9 @@ class SliverVideoGrid extends StatelessWidget {
       ),
       sliver: SliverGrid.builder(
         gridDelegate: videoGridDelegate(context),
-        itemCount: videos.length,
+        itemCount: shown.length,
         itemBuilder: (_, i) =>
-            VideoCard(video: videos[i], related: related ?? videos),
+            VideoCard(video: shown[i], related: related ?? shown),
       ),
     );
   }
@@ -605,16 +610,16 @@ class _SkeletonState extends State<SliverSkeletonGrid>
   }
 
   Widget _bar(double f) => FractionallySizedBox(
-    widthFactor: f,
-    alignment: Alignment.centerLeft,
-    child: Container(
-      height: 10,
-      decoration: BoxDecoration(
-        color: N.surface2,
-        borderRadius: BorderRadius.circular(5),
-      ),
-    ),
-  );
+        widthFactor: f,
+        alignment: Alignment.centerLeft,
+        child: Container(
+          height: 10,
+          decoration: BoxDecoration(
+            color: N.surface2,
+            borderRadius: BorderRadius.circular(5),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {

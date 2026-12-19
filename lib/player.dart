@@ -54,6 +54,7 @@ class _PlayerPageState extends State<PlayerPage> {
   String? _flash;
   Timer? _hide, _flashTimer;
   double _speedBefore = 1;
+  bool _boosting = false;
 
   VideoPlayerController get c => widget.controller;
 
@@ -70,6 +71,7 @@ class _PlayerPageState extends State<PlayerPage> {
   void dispose() {
     _hide?.cancel();
     _flashTimer?.cancel();
+    if (_boosting) c.setPlaybackSpeed(_speedBefore);
     c.removeListener(_tick);
     browseOrientation();
     super.dispose();
@@ -147,11 +149,18 @@ class _PlayerPageState extends State<PlayerPage> {
                   onDoubleTap: () {},
                   onLongPressStart: (_) {
                     _speedBefore = v.playbackSpeed;
+                    _boosting = true;
                     c.setPlaybackSpeed(2);
                     _showFlash('2x');
                   },
-                  onLongPressEnd: (_) => c.setPlaybackSpeed(_speedBefore),
-                  onLongPressCancel: () => c.setPlaybackSpeed(_speedBefore),
+                  onLongPressEnd: (_) {
+                    _boosting = false;
+                    c.setPlaybackSpeed(_speedBefore);
+                  },
+                  onLongPressCancel: () {
+                    _boosting = false;
+                    c.setPlaybackSpeed(_speedBefore);
+                  },
                   onVerticalDragEnd: (d) {
                     if ((d.primaryVelocity ?? 0) > 900)
                       Navigator.of(context).pop();

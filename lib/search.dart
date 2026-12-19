@@ -13,14 +13,14 @@ import 'sources.dart';
 
 /// HTML parsing is CPU heavy (a search page can be 1 MB of markup). It runs
 /// on a short-lived isolate so scrolling and animations never stall.
-Future<List<VideoItem>> _parseAsync(String body, String pageUrl, String query) =>
+Future<List<VideoItem>> _parseAsync(
+        String body, String pageUrl, String query) =>
     Isolate.run(() => _Parser.parse(body, pageUrl, query));
 
 /// A result is shown ONLY if it has a real thumbnail AND a real duration —
 /// anything without minutes is dropped, which also kills language links,
 /// nav, footer and category cards.
 abstract final class _Parser {
-
   static const _noResult = [
     'no results found',
     'no result found',
@@ -297,8 +297,10 @@ abstract final class _Parser {
         final seconds = parseDuration(
           (v['length_min'] ?? v['duration'] ?? v['length'] ?? '').toString(),
         );
-        if (title.isEmpty || url.isEmpty || thumb.isEmpty || seconds < 30)
-          continue;
+        if (title.isEmpty ||
+            url.isEmpty ||
+            thumb.trim().isEmpty ||
+            seconds < 30) continue;
         if (_junk(title, url) || !_relevant(title, url, query)) continue;
         out.add(
           VideoItem(
@@ -316,7 +318,6 @@ abstract final class _Parser {
       return const [];
     }
   }
-
 }
 
 class _Entry {
@@ -409,7 +410,7 @@ class Search {
     List<VideoItem> snapshot() {
       // Same title+duration from different sources: keep the best score.
       final byTitle = <String, VideoItem>{};
-      for (final v in byUrl.values) {
+      for (final v in byUrl.values.where((v) => v.thumb.trim().isNotEmpty)) {
         final k = '${v.titleKey}|${v.seconds ~/ 30}';
         final old = byTitle[k];
         if (old == null || v.score > old.score) byTitle[k] = v;

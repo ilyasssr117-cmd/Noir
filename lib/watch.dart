@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +26,29 @@ class WatchPage extends StatefulWidget {
   const WatchPage({super.key, required this.video, this.related = const []});
   final VideoItem video;
   final List<VideoItem> related;
+
+  /// Which candidate playback starts on for a quality preference.
+  /// Candidates arrive best-group-first, quality descending within the
+  /// group. high = highest, low = lowest of the group, auto = highest
+  /// at or under 720p (fast start), else the group's lowest.
+  static int startIndexFor(List<StreamCandidate> candidates, String quality) {
+    if (candidates.isEmpty) return 0;
+    final group = candidates.first.group;
+    final same = candidates.where((c) => c.group == group).toList();
+    switch (quality) {
+      case 'high':
+        return 0;
+      case 'low':
+        return candidates.indexOf(same.last);
+      default: // auto
+        for (final c in same) {
+          final n = int.tryParse(c.label.replaceAll(RegExp(r'[^0-9]'), ''));
+          if (n != null && n <= 720) return candidates.indexOf(c);
+        }
+        return candidates.indexOf(same.last);
+    }
+  }
+
   @override
   State<WatchPage> createState() => _WatchPageState();
 }
@@ -39,15 +63,31 @@ class _WatchPageState extends State<WatchPage> {
   bool _controls = true;
   Timer? _hide;
   int _lastProgressSave = 0;
+  bool _advanced = false;
 
   @override
   void initState() {
     super.initState();
-    Store.instance.addHistory(widget.video);
+    // Deferred: addHistory notifies listeners, and notifying during the
+    // route's first build throws "setState during build" in listeners
+    // underneath (Home/Library) and can break the push.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Store.instance.addHistory(widget.video);
+    });
     _resolve();
   }
 
   Future<void> _resolve() async {
+    // A downloaded copy plays from disk — that is what Download is for.
+    final local = await Downloads.instance.localFile(widget.video);
+    if (!mounted) return;
+    if (local != null) {
+      _candidates = [
+        StreamCandidate(local.uri.toString(), 'local', 'Downloaded', 0),
+      ];
+      _play(0);
+      return;
+    }
     final res = await Streams.resolve(
       widget.video.url,
       expectedSeconds: widget.video.seconds,
@@ -66,14 +106,7 @@ class _WatchPageState extends State<WatchPage> {
       }
       return;
     }
-    // Start at preferred quality within the best group.
-    var start = 0;
-    if (Store.instance.quality == 'low') {
-      final group = _candidates.first.group;
-      final same = _candidates.where((c) => c.group == group).toList();
-      start = _candidates.indexOf(same.last);
-    }
-    _play(start);
+    _play(WatchPage.startIndexFor(_candidates, Store.instance.quality));
   }
 
   bool _durationOk(Duration actual) {
@@ -92,10 +125,13 @@ class _WatchPageState extends State<WatchPage> {
     if (_busy || i < 0 || i >= _candidates.length) return;
     _busy = true;
     final old = _player;
-    final c = VideoPlayerController.networkUrl(
-      Uri.parse(_candidates[i].url),
-      httpHeaders: headers(widget.video.url),
-    ); // Referer always
+    final uri = Uri.parse(_candidates[i].url);
+    final c = uri.scheme == 'file'
+        ? VideoPlayerController.file(File.fromUri(uri))
+        : VideoPlayerController.networkUrl(
+            uri,
+            httpHeaders: headers(widget.video.url),
+          ); // Referer always
     try {
       await c.initialize().timeout(const Duration(seconds: 20));
     } catch (_) {
@@ -173,7 +209,8 @@ class _WatchPageState extends State<WatchPage> {
       if (v.position >= v.duration - const Duration(milliseconds: 400) &&
           !v.isPlaying) {
         Store.instance.setProgress(widget.video, 1);
-        if (Store.instance.autoplayNext) {
+        if (Store.instance.autoplayNext && !_advanced) {
+          _advanced = true;
           final rest =
               widget.related.where((e) => e.key != widget.video.key).toList();
           if (rest.isNotEmpty) {
@@ -306,8 +343,8 @@ class _WatchPageState extends State<WatchPage> {
                 AnimatedOpacity(
                   opacity: _controls ? 1 : 0,
                   duration: const Duration(milliseconds: 200),
-                  child: IgnorePointer(
-                      ignoring: !_controls, child: _overlay(c)),
+                  child:
+                      IgnorePointer(ignoring: !_controls, child: _overlay(c)),
                 ),
               ],
             ),
@@ -444,7 +481,8 @@ class _WatchPageState extends State<WatchPage> {
   }
 
   /// Action row button: glass-gray NoirButton, optional red glyph.
-  Widget _action(IconData icon, String label, VoidCallback onTap, {Color? tint}) {
+  Widget _action(IconData icon, String label, VoidCallback onTap,
+      {Color? tint}) {
     return NoirButton(
       label: label,
       icon: icon,
@@ -459,8 +497,9 @@ class _WatchPageState extends State<WatchPage> {
   Widget build(BuildContext context) {
     final store = Store.instance;
     final m = context.margin;
-    final related =
-        widget.related.where((v) => v.key != widget.video.key).toList();
+    final related = widget.related
+        .where((v) => v.key != widget.video.key && v.thumb.trim().isNotEmpty)
+        .toList();
     return Scaffold(
       backgroundColor: N.bg,
       appBar: NoirTopBar(
@@ -503,9 +542,7 @@ class _WatchPageState extends State<WatchPage> {
                   children: [
                     Expanded(
                       child: _action(
-                        fav
-                            ? CupertinoIcons.heart_fill
-                            : CupertinoIcons.heart,
+                        fav ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
                         fav ? 'Favorited' : 'Favorite',
                         () {
                           if (store.haptics) HapticFeedback.lightImpact();
@@ -517,9 +554,18 @@ class _WatchPageState extends State<WatchPage> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: _action(
-                        CupertinoIcons.arrow_down_circle,
-                        'Download',
+                        store.downloads.any((v) => v.key == widget.video.key)
+                            ? CupertinoIcons.checkmark_circle_fill
+                            : CupertinoIcons.arrow_down_circle,
+                        store.downloads.any((v) => v.key == widget.video.key)
+                            ? 'Downloaded'
+                            : 'Download',
                         () {
+                          if (store.downloads
+                              .any((v) => v.key == widget.video.key)) {
+                            toast(context, 'Already in Library.');
+                            return;
+                          }
                           Downloads.instance.download(widget.video);
                           toast(context, 'Downloading. Find it in Library.');
                         },

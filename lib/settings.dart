@@ -81,6 +81,7 @@ class SettingsPage extends StatelessWidget {
                       tint: _green,
                       title: 'Autoplay',
                       subtitle: 'Start playing when a video opens',
+                      onTap: () => store.setAutoplay(!store.autoplay),
                       trailing: CupertinoSwitch(
                         value: store.autoplay,
                         onChanged: (v) {
@@ -94,6 +95,7 @@ class SettingsPage extends StatelessWidget {
                       tint: _green,
                       title: 'Autoplay Next',
                       subtitle: 'Continue with the next video',
+                      onTap: () => store.setAutoplayNext(!store.autoplayNext),
                       trailing: CupertinoSwitch(
                         value: store.autoplayNext,
                         onChanged: (v) {
@@ -132,6 +134,7 @@ class SettingsPage extends StatelessWidget {
                       tint: N.red,
                       title: 'Haptics',
                       subtitle: 'Vibrate on taps and long-press',
+                      onTap: () => store.setHaptics(!store.haptics),
                       trailing: CupertinoSwitch(
                         value: store.haptics,
                         onChanged: (v) {
@@ -146,12 +149,16 @@ class SettingsPage extends StatelessWidget {
                       icon: CupertinoIcons.trash,
                       tint: _gray,
                       title: 'Clear Cache',
-                      onTap: () {
+                      onTap: () async {
                         PaintingBinding.instance.imageCache.clear();
                         PaintingBinding.instance.imageCache.clearLiveImages();
-                        Search.instance.clearCache();
-                        NoirImageCache.instance.emptyCache();
-                        toast(context, 'Cache cleared', aboveDock: true);
+                        await Search.instance.clearCache();
+                        try {
+                          await NoirImageCache.instance.emptyCache();
+                        } catch (_) {}
+                        if (context.mounted) {
+                          toast(context, 'Cache cleared', aboveDock: true);
+                        }
                       },
                     ),
                     _Row(
@@ -213,7 +220,8 @@ class _Group extends StatelessWidget {
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
-        rows.add(Divider(height: 0.5, thickness: 0.5, indent: 58, color: N.line));
+        rows.add(
+            Divider(height: 0.5, thickness: 0.5, indent: 58, color: N.line));
       }
       rows.add(children[i]);
     }

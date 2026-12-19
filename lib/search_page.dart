@@ -72,6 +72,15 @@ class _SearchPageState extends State<SearchPage> {
     }
     if (v.trim().length >= _minLength) {
       _debounce = Timer(const Duration(milliseconds: 700), () => _search(v));
+    } else if (_searched) {
+      // Back under the minimum: old results must not linger under a
+      // query they do not belong to.
+      _sub?.cancel();
+      setState(() {
+        _searched = false;
+        _loading = false;
+        _videos = [];
+      });
     }
   }
 

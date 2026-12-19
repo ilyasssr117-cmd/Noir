@@ -65,7 +65,8 @@ class GlassSurface extends StatelessWidget {
           opaque: opaque,
           outline: N.line,
         ),
-        child: padding == null ? child : Padding(padding: padding!, child: child),
+        child:
+            padding == null ? child : Padding(padding: padding!, child: child),
       ),
     );
 

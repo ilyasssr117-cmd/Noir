@@ -50,7 +50,7 @@ class Store extends ChangeNotifier {
     try {
       return (jsonDecode(_p!.getString(k) ?? '[]') as List)
           .map((e) => VideoItem.fromJson(Map<String, dynamic>.from(e as Map)))
-          .where((v) => v.url.isNotEmpty)
+          .where((v) => v.url.isNotEmpty && v.thumb.trim().isNotEmpty)
           .toList();
     } catch (_) {
       return [];
@@ -94,6 +94,7 @@ class Store extends ChangeNotifier {
     if (_favKeys.remove(v.key)) {
       favorites.removeWhere((e) => e.key == v.key);
     } else {
+      if (v.thumb.trim().isEmpty) return; // no thumbnail -> never stored
       _favKeys.add(v.key);
       favorites.insert(0, v);
     }
@@ -101,6 +102,7 @@ class Store extends ChangeNotifier {
   }
 
   void addHistory(VideoItem v) {
+    if (v.thumb.trim().isEmpty) return;
     history.removeWhere((e) => e.key == v.key);
     history.insert(0, v);
     if (history.length > 100) history = history.take(100).toList();
@@ -108,6 +110,7 @@ class Store extends ChangeNotifier {
   }
 
   void addDownload(VideoItem v) {
+    if (v.thumb.trim().isEmpty) return;
     downloads.removeWhere((e) => e.key == v.key);
     downloads.insert(0, v);
     _save();
@@ -139,6 +142,8 @@ class Store extends ChangeNotifier {
   void setAge() {
     ageConfirmed = true;
     _save();
+    _saveTimer?.cancel();
+    _flush();
   }
 
   void setAutoplay(bool v) {
@@ -159,6 +164,10 @@ class Store extends ChangeNotifier {
   void setThemeMode(String v) {
     themeMode = v;
     _save();
+    // Persist now, not after the debounce: killing the app right after
+    // switching appearance must not resurrect the old mode.
+    _saveTimer?.cancel();
+    _flush();
   }
 
   void setQuality(String v) {

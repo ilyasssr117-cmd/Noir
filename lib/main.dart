@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/services.dart';
 
 import 'buttons.dart';
 import 'dock.dart';
@@ -43,18 +44,30 @@ class NoirApp extends StatelessWidget {
           themeMode: mode,
           theme: noirTheme(Brightness.light),
           darkTheme: noirTheme(Brightness.dark),
+          // No animated theme cross-fade: the palette is global, so the
+          // switch must land in one frame, everywhere, at once.
+          themeAnimationDuration: Duration.zero,
           builder: (context, child) {
-            N.dark = Theme.of(context).brightness == Brightness.dark;
+            final brightness = Theme.of(context).brightness;
+            N.dark = brightness == Brightness.dark;
             // Dynamic Type: respected, clamped so layouts never overlap.
             final mq = MediaQuery.of(context);
-            return MediaQuery(
-              data: mq.copyWith(
-                textScaler: mq.textScaler.clamp(
-                  minScaleFactor: 0.85,
-                  maxScaleFactor: 1.3,
+            return BrightnessScope(
+              brightness: brightness,
+              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                value: N.dark
+                    ? SystemUiOverlayStyle.light
+                    : SystemUiOverlayStyle.dark,
+                child: MediaQuery(
+                  data: mq.copyWith(
+                    textScaler: mq.textScaler.clamp(
+                      minScaleFactor: 0.85,
+                      maxScaleFactor: 1.3,
+                    ),
+                  ),
+                  child: child!,
                 ),
               ),
-              child: child!,
             );
           },
           home: store.ageConfirmed ? const Shell() : const AgeGate(),
@@ -68,6 +81,7 @@ class AgeGate extends StatelessWidget {
   const AgeGate({super.key});
   @override
   Widget build(BuildContext context) {
+    BrightnessScope.of(context); // rebuild with the palette on theme change
     return Scaffold(
       backgroundColor: N.bg,
       body: SafeArea(
@@ -142,12 +156,17 @@ class _ShellState extends State<Shell> {
   NoirTab _tab = NoirTab.home;
   bool _minimized = false;
 
-  static const _pages = <Widget>[
-    HomePage(),
-    SearchPage(),
-    LibraryPage(),
-    SettingsPage(),
-  ];
+  /// One widget set per brightness. Reusing the same instances keeps tab
+  /// switches and dock minimize from rebuilding pages; switching
+  /// brightness hands the elements fresh instances, so every page rebuilds
+  /// with the new palette (state survives: same types, no keys).
+  final _pagesByBrightness = <Brightness, List<Widget>>{};
+
+  List<Widget> _pages(Brightness b) => _pagesByBrightness.putIfAbsent(
+        b,
+        // Not const: identical instances would skip the palette rebuild.
+        () => [HomePage(), SearchPage(), LibraryPage(), SettingsPage()],
+      );
 
   void _select(NoirTab t) {
     if (t == _tab) return;
@@ -161,7 +180,8 @@ class _ShellState extends State<Shell> {
   /// top) brings it back.
   bool _onScroll(UserScrollNotification n) {
     if (n.metrics.axis != Axis.vertical) return false;
-    final down = n.direction == ScrollDirection.reverse && n.metrics.pixels > 60;
+    final down =
+        n.direction == ScrollDirection.reverse && n.metrics.pixels > 60;
     final up = n.direction == ScrollDirection.forward || n.metrics.pixels <= 0;
     if (down && !_minimized) {
       setState(() => _minimized = true);
@@ -175,33 +195,24 @@ class _ShellState extends State<Shell> {
   Widget build(BuildContext context) {
     // The keyboard covers the dock, as in system apps.
     final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    final index = _tab.index;
+    final brightness = BrightnessScope.of(context);
     return Scaffold(
       backgroundColor: N.bg,
       body: Stack(
         children: [
-          NotificationListener<UserScrollNotification>(
-            onNotification: _onScroll,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                // Pages stay alive (scroll position, loaded feeds) and
-                // cross-fade instead of popping.
-                for (var i = 0; i < _pages.length; i++)
-                  IgnorePointer(
-                    ignoring: i != index,
-                    child: TickerMode(
-                      enabled: i == index,
-                      child: AnimatedOpacity(
-                        opacity: i == index ? 1 : 0,
-                        duration: reduce ? Duration.zero : Motion.fade,
-                        curve: Motion.curve,
-                        child: _pages[i],
-                      ),
-                    ),
-                  ),
-              ],
+          // Exactly one page is painted and hit-testable; the rest are
+          // offstage (state kept: scroll position, loaded feeds). The
+          // previous Stack+AnimatedOpacity+TickerMode froze the outgoing
+          // page mid-fade — its ticker was disabled — so it stayed painted
+          // over the incoming page and tabs appeared not to switch.
+          Positioned.fill(
+            child: NotificationListener<UserScrollNotification>(
+              onNotification: _onScroll,
+              child: IndexedStack(
+                index: _tab.index,
+                sizing: StackFit.expand,
+                children: _pages(brightness),
+              ),
             ),
           ),
           if (!keyboard)

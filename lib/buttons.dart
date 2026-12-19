@@ -33,12 +33,8 @@ class NoirButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final primary = style == NoirButtonStyle.primary;
     final tertiary = style == NoirButtonStyle.tertiary;
-    final fg = primary
-        ? Colors.white
-        : (tertiary ? N.red : N.text);
-    final bg = primary
-        ? N.redDark
-        : (tertiary ? Colors.transparent : N.fill);
+    final fg = primary ? Colors.white : (tertiary ? N.red : N.text);
+    final bg = primary ? N.redDark : (tertiary ? Colors.transparent : N.fill);
     final border = primary || tertiary ? Colors.transparent : N.line;
     final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
     return Pressable(

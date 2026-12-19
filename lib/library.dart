@@ -58,6 +58,9 @@ class _LibraryPageState extends State<LibraryPage> {
                   delegate: SliverChildListDelegate([
                     for (final t in active)
                       ListTile(
+                        onTap: t.failed
+                            ? () => Downloads.instance.download(t.video)
+                            : null,
                         contentPadding: EdgeInsets.symmetric(horizontal: m),
                         leading: Icon(
                           t.failed
@@ -74,7 +77,8 @@ class _LibraryPageState extends State<LibraryPage> {
                         subtitle: Padding(
                           padding: const EdgeInsets.only(top: 6),
                           child: t.failed
-                              ? Text('Download failed', style: N.caption)
+                              ? Text('Download failed — tap to retry',
+                                  style: N.caption)
                               : ClipRRect(
                                   borderRadius: BorderRadius.circular(2),
                                   child: LinearProgressIndicator(
@@ -105,7 +109,7 @@ class _LibraryPageState extends State<LibraryPage> {
         return const Empty(
           icon: CupertinoIcons.heart,
           title: 'No Favorites',
-          hint: 'Touch and hold a video to add it here.',
+          hint: 'Tap the heart on a video to add it here.',
         );
       case 1:
         return const Empty(
@@ -117,7 +121,7 @@ class _LibraryPageState extends State<LibraryPage> {
         return const Empty(
           icon: CupertinoIcons.arrow_down_circle,
           title: 'No Downloads',
-          hint: 'Touch and hold a video to download it.',
+          hint: 'Use Download on a video page.',
         );
     }
   }
