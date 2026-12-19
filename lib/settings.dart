@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'cache.dart';
 import 'search.dart';
@@ -53,7 +53,7 @@ class SettingsPage extends StatelessWidget {
         color: N.groupBg,
         child: CustomScrollView(
           physics: scrollPhysics,
-          cacheExtent: 700,
+          scrollCacheExtent: const ScrollCacheExtent.pixels(700),
           slivers: [
             navBar(context, 'Settings', grouped: true),
             SliverPadding(

@@ -236,8 +236,9 @@ abstract final class Streams {
     ]) {
       if (l.contains(q)) return '${q}p';
     }
-    if (l.contains('_hq') || l.contains('high') || l.contains('hd'))
+    if (l.contains('_hq') || l.contains('high') || l.contains('hd')) {
       return 'HD';
+    }
     if (l.contains('_lq') || l.contains('low') || l.contains('sd')) return 'SD';
     if (l.contains('.m3u8')) return 'Auto';
     return 'Original';
@@ -1007,8 +1008,9 @@ abstract final class Streams {
     for (var i = 0; i < batch.length; i++) {
       final p = probes[i];
       if (!p.ok) continue;
-      if (expectedSeconds >= 180 && p.bytes > 0 && p.bytes < 3 * 1024 * 1024)
+      if (expectedSeconds >= 180 && p.bytes > 0 && p.bytes < 3 * 1024 * 1024) {
         continue;
+      }
       final fmt = detectStreamFormat(batch[i].url,
           contentType: p.type, head: p.head);
       valid.add(batch[i].copyWith(

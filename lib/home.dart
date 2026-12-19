@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'models.dart';
 import 'search.dart';
@@ -38,11 +37,12 @@ class _HomePageState extends State<HomePage> {
     });
     _sub = Search.instance.stream(cat.toLowerCase(), channel: 'home').listen(
       (list) {
-        if (mounted)
+        if (mounted) {
           setState(() {
             _videos = list;
             _loading = false;
           });
+        }
       },
       onDone: () {
         if (mounted) setState(() => _loading = false);
@@ -62,7 +62,7 @@ class _HomePageState extends State<HomePage> {
     final m = context.margin;
     return CustomScrollView(
       physics: scrollPhysics,
-      cacheExtent: 700,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(700),
       slivers: [
         navBar(context, 'Home'),
         CupertinoSliverRefreshControl(
@@ -132,7 +132,9 @@ class _HomePageState extends State<HomePage> {
         ),
         if (_videos.isEmpty)
           SliverToBoxAdapter(
-              child: SectionTitle(_category, top: 16, bottom: 10)),
+            child: SectionTitle('Latest $_category',
+                key: ValueKey('latest-$_category'), top: 16, bottom: 10),
+          ),
         if (_loading && _videos.isEmpty)
           const SliverSkeletonGrid()
         else if (_videos.isEmpty)
@@ -148,9 +150,14 @@ class _HomePageState extends State<HomePage> {
           )
         else ...[
           SliverToBoxAdapter(
-            child: SectionTitle('Latest $_category', top: 16, bottom: 10),
+            child: SectionTitle('Latest $_category',
+                key: ValueKey('latest-$_category'), top: 16, bottom: 10),
           ),
-          SliverVideoGrid(videos: _videos, related: _videos),
+          SliverVideoGrid(
+              key: ValueKey('grid-$_category'),
+              videos: _videos,
+              related: _videos,
+            ),
         ],
       ],
     );

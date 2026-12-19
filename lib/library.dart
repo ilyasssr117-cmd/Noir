@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'buttons.dart';
 import 'download.dart';
@@ -122,7 +122,23 @@ class _LibraryPageState extends State<LibraryPage> {
                   : () => dl.resume(t),
               child: Row(
                 children: [
-                  Icon(icon, color: N.red, size: 26),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      width: 72,
+                      height: 42,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          VideoThumb(video: t.video, memWidth: 220),
+                          ColoredBox(
+                            color: Colors.black.withValues(alpha: 0.35),
+                          ),
+                          Icon(icon, color: Colors.white, size: 18),
+                        ],
+                      ),
+                    ),
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -139,7 +155,11 @@ class _LibraryPageState extends State<LibraryPage> {
                           status,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: N.caption,
+                          style: N.caption.copyWith(
+                            fontFeatures: const [
+                              FontFeature.tabularFigures()
+                            ],
+                          ),
                         ),
                         if (t.notice != null) ...[
                           const SizedBox(height: 2),

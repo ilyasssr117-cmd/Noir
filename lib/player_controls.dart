@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
@@ -29,7 +29,8 @@ class VideoControls extends StatelessWidget {
     this.bottomInset = 4,
     this.horizontalInset = 14,
     this.progressLabelSize = 11,
-    this.centerSize = 40,
+    this.centerSize = 30,
+    this.hideCenter = false,
   });
 
   final VideoPlayerController controller;
@@ -48,6 +49,8 @@ class VideoControls extends StatelessWidget {
   final double horizontalInset;
   final double progressLabelSize;
   final double centerSize;
+  /// True while a skip indicator shows: no center pause/play flash.
+  final bool hideCenter;
 
   @override
   Widget build(BuildContext context) {
@@ -93,10 +96,12 @@ class VideoControls extends StatelessWidget {
                 ],
               ),
             ),
-            if (v.isBuffering)
+            if (hideCenter)
+              const SizedBox.shrink()
+            else if (v.isBuffering)
               const Center(
                 child: CupertinoActivityIndicator(
-                  radius: 16,
+                  radius: 14,
                   color: Colors.white,
                 ),
               )
@@ -128,26 +133,71 @@ class VideoControls extends StatelessWidget {
   }
 }
 
-/// Transient seek/speed feedback pill ("+10s", "2x") over the video.
+/// Accumulating double-tap skip: repeated taps on the same side
+/// within the indicator window add up (+10, +20, +30); switching
+/// side restarts. Pure, so it is unit-testable.
+int accumulateSkip(int current, bool? currentForward, bool forward) =>
+    currentForward == forward ? current + 10 : 10;
+
+/// YouTube-style skip indicator: +Ns on the RIGHT half, -Ns on the
+/// LEFT half, never center. Fades out on its own; [text] null hides.
 class SeekFlash extends StatelessWidget {
-  const SeekFlash(this.text, {super.key});
+  const SeekFlash(this.text, {super.key, this.forward});
   final String text;
+
+  /// true = right half (+), false = left half (-), null = center
+  /// (speed/fit feedback only).
+  final bool? forward;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          text,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
+    final align = switch (forward) {
+      true => const Alignment(0.5, 0),
+      false => const Alignment(-0.5, 0),
+      null => Alignment.center,
+    };
+    return IgnorePointer(
+      child: Align(
+        alignment: align,
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey('$text-$forward'),
+          tween: Tween(begin: 1, end: 0),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 700),
+          curve: const Interval(0.55, 1, curve: Curves.easeOut),
+          builder: (_, opacity, child) =>
+              Opacity(opacity: opacity, child: child),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (forward != null) ...[
+                  Icon(
+                    forward!
+                        ? CupertinoIcons.forward_fill
+                        : CupertinoIcons.backward_fill,
+                    color: Colors.white,
+                    size: 15,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  text,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

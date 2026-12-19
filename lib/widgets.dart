@@ -1,7 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'buttons.dart';
 import 'cache.dart';
@@ -422,7 +421,7 @@ class VideoGrid extends StatelessWidget {
       physics: scrollPhysics,
       // ~1.5 screens of pre-built cells: smooth fast scroll without
       // decoding the whole feed into memory.
-      cacheExtent: 700,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(700),
       padding: EdgeInsets.fromLTRB(
         context.margin,
         12,

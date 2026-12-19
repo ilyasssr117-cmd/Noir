@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -460,8 +460,9 @@ class _WatchPageState extends State<WatchPage> {
   Future<void> _switchQuality(int i) async {
     final c = _player;
     if (c == null || i == _idx) return;
-    if (_candidates[i].group != _candidates[_idx].group)
+    if (_candidates[i].group != _candidates[_idx].group) {
       return; // never another video
+    }
     // A manual quality choice is always allowed, even if that
     // candidate already failed once this resolve.
     _tried.remove(i);
@@ -481,12 +482,13 @@ class _WatchPageState extends State<WatchPage> {
     _web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..loadRequest(Uri.parse(_embed!), headers: headers(widget.video.url));
-    if (mounted)
+    if (mounted) {
       setState(() {
         _loading = false;
         _failed = false;
         _useEmbed = true;
       });
+    }
   }
 
   Future<void> _fullscreen() async {
@@ -852,7 +854,7 @@ class _WatchPageState extends State<WatchPage> {
       body: ListView(
         physics: scrollPhysics,
         padding: EdgeInsets.only(bottom: 32 + context.safe.bottom),
-        cacheExtent: 700,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(700),
         children: [
           AspectRatio(
             aspectRatio: 16 / 9,
@@ -909,7 +911,7 @@ class _WatchPageState extends State<WatchPage> {
                               'Save',
                               () async {
                                 final f = await dl.localFile(widget.video);
-                                if (f != null && mounted) {
+                                if (f != null && context.mounted) {
                                   await SaveToPhone.toPhotos(context, f);
                                 }
                               },
@@ -922,7 +924,7 @@ class _WatchPageState extends State<WatchPage> {
                               'Share',
                               () async {
                                 final f = await dl.localFile(widget.video);
-                                if (f != null && mounted) {
+                                if (f != null && context.mounted) {
                                   await SaveToPhone.share(
                                       context, f, widget.video.title);
                                 }

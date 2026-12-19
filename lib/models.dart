@@ -52,12 +52,14 @@ int parseDuration(String raw) {
     return c == null ? a * 60 + b : a * 3600 + b * 60 + int.parse(c);
   }
   final hm = RegExp(r'(\d+)\s*h(?:ours?|rs?)?\s*(\d+)\s*m').firstMatch(t);
-  if (hm != null)
+  if (hm != null) {
     return int.parse(hm.group(1)!) * 3600 + int.parse(hm.group(2)!) * 60;
+  }
   final min = RegExp(r'(\d+(?:\.\d+)?)\s*(?:min|mins|minutes)\b').firstMatch(t);
   if (min != null) return (double.parse(min.group(1)!) * 60).round();
   final plain = double.tryParse(t);
-  if (plain != null && plain > 0)
+  if (plain != null && plain > 0) {
     return (plain * 60).round(); // bare number = minutes
+  }
   return 0;
 }

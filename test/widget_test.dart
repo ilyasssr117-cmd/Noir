@@ -1,5 +1,4 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoSwitch;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noir/main.dart';
 import 'package:noir/models.dart';
@@ -9,7 +8,7 @@ import 'package:noir/home.dart';
 import 'package:noir/library.dart';
 import 'package:noir/store.dart';
 import 'package:noir/streams.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:noir/theme.dart';
 import 'package:noir/watch.dart';
 import 'package:noir/widgets.dart';

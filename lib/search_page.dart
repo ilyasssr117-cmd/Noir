@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'buttons.dart';
 import 'models.dart';
@@ -252,7 +252,7 @@ class _SearchPageState extends State<SearchPage> {
     final m = context.margin;
     return CustomScrollView(
       physics: scrollPhysics,
-      cacheExtent: 700,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(700),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         navBar(context, 'Search'),

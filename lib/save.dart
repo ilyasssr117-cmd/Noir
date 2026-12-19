@@ -39,12 +39,12 @@ abstract final class SaveToPhone {
 
   static Future<void> share(
       BuildContext context, File file, String title) async {
+    final box = context.findRenderObject() as RenderBox?;
     try {
       if (!await file.exists()) {
         if (context.mounted) toast(context, 'File missing', aboveDock: true);
         return;
       }
-      final box = context.findRenderObject() as RenderBox?;
       await Share.shareXFiles(
         [XFile(file.path, mimeType: 'video/mp4')],
         subject: title,

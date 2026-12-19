@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
@@ -50,6 +50,8 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _controls = true;
   bool _cover = false;
   String? _flash;
+  bool? _flashForward;
+  int _skipTotal = 0;
   Timer? _hide, _flashTimer;
   double _speedBefore = 1;
   bool _boosting = false;
@@ -83,16 +85,28 @@ class _PlayerPageState extends State<PlayerPage> {
     });
   }
 
-  void _showFlash(String t) {
-    setState(() => _flash = t);
+  void _showFlash(String t, {bool? forward}) {
+    setState(() {
+      _flash = t;
+      _flashForward = forward;
+      if (forward == null) _skipTotal = 0;
+    });
     _flashTimer?.cancel();
-    _flashTimer = Timer(const Duration(milliseconds: 650), () {
-      if (mounted) setState(() => _flash = null);
+    _flashTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) {
+        setState(() {
+          _flash = null;
+          _flashForward = null;
+          _skipTotal = 0;
+        });
+      }
     });
   }
 
   void _skip(bool forward) {
-    _showFlash(doubleTapSeek(c, forward: forward));
+    doubleTapSeek(c, forward: forward);
+    _skipTotal = accumulateSkip(_skipTotal, _flashForward, forward);
+    _showFlash('${forward ? '+' : '-'}$_skipTotal' 's', forward: forward);
   }
 
   Widget _surface() {
@@ -153,12 +167,13 @@ class _PlayerPageState extends State<PlayerPage> {
                     c.setPlaybackSpeed(_speedBefore);
                   },
                   onVerticalDragEnd: (d) {
-                    if ((d.primaryVelocity ?? 0) > 900)
+                    if ((d.primaryVelocity ?? 0) > 900) {
                       Navigator.of(context).pop();
+                    }
                   },
                 ),
               ),
-              if (_flash != null) SeekFlash(_flash!),
+              if (_flash != null) SeekFlash(_flash!, forward: _flashForward),
               AnimatedOpacity(
                 opacity: _controls ? 1 : 0,
                 duration: MediaQuery.disableAnimationsOf(context)
@@ -177,7 +192,8 @@ class _PlayerPageState extends State<PlayerPage> {
     return VideoControls(
       controller: c,
       title: widget.title,
-      centerSize: 52,
+      centerSize: 40,
+      hideCenter: _flashForward != null,
       progressLabelSize: 12,
       horizontalInset: 16,
       bottomInset: context.safe.bottom + 10,

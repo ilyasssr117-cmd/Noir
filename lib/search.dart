@@ -182,11 +182,14 @@ abstract final class SearchParser {
     if (t.length < 4) return true;
     if (_junkTitle.any(
       (j) => t == j || t.startsWith('$j ') || t.startsWith('$j:'),
-    )) return true;
+    )) {
+      return true;
+    }
     final u = url.toLowerCase();
     if (_junkPath.any(u.contains)) return true;
-    if (u.contains('lang=') || u.contains('/xx/') || u.endsWith('/xx'))
+    if (u.contains('lang=') || u.contains('/xx/') || u.endsWith('/xx')) {
       return true;
+    }
     return false;
   }
 
@@ -270,15 +273,17 @@ abstract final class SearchParser {
     // relevant — gibberish pages still return zero via relevance.
     final low = body.toLowerCase();
     final noResult = _noResult.any(low.contains);
-    if (body.trimLeft().startsWith('{'))
+    if (body.trimLeft().startsWith('{')) {
       return _parseJson(body, pageUrl, query);
+    }
     final doc = hp.parse(body);
     final out = <VideoItem>[];
     final seen = <String>{};
     for (final a in doc.querySelectorAll('a[href]')) {
       final href = a.attributes['href'] ?? '';
-      if (href.isEmpty || href.startsWith('#') || href.startsWith('javascript'))
+      if (href.isEmpty || href.startsWith('#') || href.startsWith('javascript')) {
         continue;
+      }
       final img = a.querySelector('img');
       if (img == null) continue;
       final thumb = _thumb(img, pageUrl);
@@ -329,7 +334,9 @@ abstract final class SearchParser {
         if (title.isEmpty ||
             url.isEmpty ||
             thumb.trim().isEmpty ||
-            seconds < 30) continue;
+            seconds < 30) {
+          continue;
+        }
         if (_junk(title, url) || !_relevant(title, url, query)) continue;
         out.add(
           VideoItem(
