@@ -25,11 +25,6 @@ jobs:
           architecture: arm64
           cache: true
 
-      - name: Show Flutter and Dart versions
-        run: |
-          flutter --version
-          dart --version
-
       - name: Clean Previous Build
         run: flutter clean
 
