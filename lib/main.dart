@@ -1,15 +1,19 @@
-import 'dart:ui';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'screens/home_screen.dart';
-import 'screens/search_screen.dart';
-import 'screens/settings_screen.dart';
+import 'app_theme.dart';
+import 'home_page.dart';
+import 'platform_ui.dart';
+import 'intro_page.dart';
+import 'library_hub_page.dart';
+import 'reels_page.dart';
+import 'search_page.dart';
 import 'services/storage_service.dart';
+import 'widgets/bottom_bar.dart';
+import 'widgets/mini_player_overlay.dart';
+import 'widgets/settings_view.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  await applyBrowseOrientation();
   await StorageService.instance.init();
   runApp(const NoirApp());
 }
@@ -18,14 +22,25 @@ class NoirApp extends StatelessWidget {
   const NoirApp({super.key});
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'NOIR',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: Colors.black,
-        colorScheme: const ColorScheme.dark(primary: Colors.white, surface: Colors.black),
-      ),
-      home: const Shell(),
+    final store = StorageService.instance;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (_, __) {
+        final mode = switch (store.themeMode) {
+          'light' => ThemeMode.light,
+          'system' => ThemeMode.system,
+          _ => ThemeMode.dark,
+        };
+        return MaterialApp(
+          title: 'NOIR',
+          debugShowCheckedModeBanner: false,
+          themeMode: mode,
+          theme: buildAppTheme(Brightness.light),
+          darkTheme: buildAppTheme(Brightness.dark),
+          scrollBehavior: const AppScrollBehavior(),
+          home: const IntroGate(child: Shell()),
+        );
+      },
     );
   }
 }
@@ -37,77 +52,24 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  int _tab = 0;
-  final _pages = const [HomeScreen(), SearchScreen(), SettingsScreen()];
+  AppTab _tab = AppTab.home;
+  static const _pages = [HomePage(), SearchPage(), ReelsPage(), LibraryHubPage(), SettingsView()];
 
   @override
   Widget build(BuildContext context) {
+    // Keep palette in sync with the resolved theme brightness.
+    AppColors.palette =
+        Theme.of(context).brightness == Brightness.dark ? Palette.dark : Palette.light;
     return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        children: [
-          // subtle iOS-style gradient backdrop
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFF141018), Colors.black],
-              ),
-            ),
-          ),
-          IndexedStack(index: _tab, children: _pages),
-          // floating glass bottom bar: Home / Search / Settings
-          Positioned(
-            left: 22, right: 22, bottom: 22,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(30),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-                child: Container(
-                  height: 68,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(30),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      _item(0, CupertinoIcons.house_fill, 'Home'),
-                      _item(1, CupertinoIcons.search, 'Search'),
-                      _item(2, CupertinoIcons.gear_alt_fill, 'Settings'),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _item(int i, IconData icon, String label) {
-    final sel = _tab == i;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _tab = i),
-      child: SizedBox(
-        width: 84,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: sel ? Colors.white : Colors.white54, size: 24),
-            const SizedBox(height: 3),
-            Text(label,
-                style: TextStyle(
-                    color: sel ? Colors.white : Colors.white54,
-                    fontSize: 11,
-                    fontWeight: sel ? FontWeight.w800 : FontWeight.w500)),
-          ],
+      backgroundColor: AppColors.background,
+      body: Stack(children: [
+        IndexedStack(index: _tab.index, children: _pages),
+        const MiniPlayerOverlay(),
+        Positioned(
+          left: 0, right: 0, bottom: 0,
+          child: AppBottomBar(tab: _tab, onChanged: (t) => setState(() => _tab = t)),
         ),
-      ),
+      ]),
     );
   }
 }
