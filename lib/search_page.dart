@@ -364,7 +364,7 @@ class _SearchPageState extends State<SearchPage> {
             ),
           )
         else ...[
-          SliverVideoGrid(videos: _videos, top: 8),
+          SliverVideoGrid(videos: _videos, top: 8, bottom: _maxPage > 1 ? 4 : null),
           SliverToBoxAdapter(
             child: PageBar(page: _page, maxPage: _maxPage, onPage: _goPage),
           ),

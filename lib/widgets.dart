@@ -448,10 +448,15 @@ class SliverVideoGrid extends StatelessWidget {
     required this.videos,
     this.related,
     this.top = 0,
+    this.bottom,
   });
   final List<VideoItem> videos;
   final List<VideoItem>? related;
   final double top;
+
+  /// Bottom padding; null keeps the full dock clearance. Pass a small
+  /// value when a PageBar follows — the bar carries the clearance.
+  final double? bottom;
   @override
   Widget build(BuildContext context) {
     final shown = videos.where((v) => v.thumb.trim().isNotEmpty).toList();
@@ -460,7 +465,7 @@ class SliverVideoGrid extends StatelessWidget {
         context.margin,
         top,
         context.margin,
-        context.dockInset,
+        bottom ?? context.dockInset,
       ),
       sliver: SliverGrid.builder(
         gridDelegate: videoGridDelegate(context),
@@ -731,7 +736,15 @@ class PageBar extends StatelessWidget {
       maxPage,
     }.toList()..sort();
     return Padding(
-      padding: EdgeInsets.fromLTRB(context.margin, 18, context.margin, 8),
+      // Bottom padding is the full dock clearance (safe area + dock
+      // height + margin) so the pager always sits above the floating
+      // dock and stays tappable, never half-hidden behind it.
+      padding: EdgeInsets.fromLTRB(
+        context.margin,
+        18,
+        context.margin,
+        context.dockInset,
+      ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [

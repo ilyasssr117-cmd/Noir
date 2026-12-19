@@ -195,6 +195,7 @@ class _HomePageState extends State<HomePage> {
             key: ValueKey('grid-$_category-$_page'),
             videos: _videos,
             related: _videos,
+            bottom: _maxPage > 1 ? 4 : null,
           ),
           SliverToBoxAdapter(
             child: PageBar(page: _page, maxPage: _maxPage, onPage: _goPage),
