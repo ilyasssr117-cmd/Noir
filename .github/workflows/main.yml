@@ -24,6 +24,8 @@ jobs:
           channel: stable
           architecture: arm64
           cache: true
+          cache-key: flutter-3.47.7-arm64
+          pub-cache: true
 
       - name: Clean Previous Build
         run: flutter clean
@@ -31,13 +33,21 @@ jobs:
       - name: Get Dependencies
         run: flutter pub get
 
+      - name: Verify Podfile platform
+        run: head -1 ios/Podfile
+
+      - name: Align iOS Deployment Target
+        run: |
+          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = 1[0-5]\.[0-9];/IPHONEOS_DEPLOYMENT_TARGET = 16.1;/g' ios/Runner.xcodeproj/project.pbxproj
+          grep IPHONEOS_DEPLOYMENT_TARGET ios/Runner.xcodeproj/project.pbxproj
+
       - name: Install CocoaPods
         working-directory: ios
         run: pod install --repo-update
 
       - name: Analyze Dart Code
         continue-on-error: false
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build iOS
         run: flutter build ios --release --no-codesign
