@@ -37,12 +37,21 @@ void main() {
       expect(out.single.url, contains('watchporn.to'));
     });
 
-    test('displayed item is never replaced by a later better copy', () {
+    test('later playable copy swaps in place, position preserved', () {
       final r = StableResults();
-      r.addBatch([item('Shown First', 'allpornstream.com', 1800)]);
+      r.addBatch([
+        item('Shown First', 'allpornstream.com', 1800),
+        item('Second Scene', 'pornone.com', 900),
+      ]);
       final changed = r.addBatch([item('Shown First', 'pornone.com', 1800)]);
-      expect(changed, isFalse);
-      expect(r.items.single.url, contains('allpornstream.com'));
+      expect(changed, isTrue);
+      expect(r.items.length, 2);
+      expect(r.items.first.url, contains('pornone.com'));
+      expect(r.items.last.title, 'Second Scene');
+      // A worse copy never swaps back.
+      final back = r.addBatch([item('Shown First', 'feettube.net', 1800)]);
+      expect(back, isFalse);
+      expect(r.items.first.url, contains('pornone.com'));
     });
   });
 
@@ -75,6 +84,26 @@ void main() {
       final mirrors = Streams.apsMirrors(body);
       expect(mirrors['https://mixdrp.click/e/bbb'], 'mixdrop');
       expect(mirrors['https://doodstream.com/e/aaa'], 'doodstream');
+    });
+  });
+
+  group('allpornstream mirror gate', () {
+    test('doodstream-only post is not playable', () {
+      const body =
+          r'\\\"embed_url\\\":\\\"https://doodstream.com/e/aaa\\\",'
+          r'\\\"hosting_provider\\\":\\\"doodstream\\\"';
+      expect(ApsMirrorFilter.providersOf(body), {'doodstream'});
+      expect(ApsMirrorFilter.playableBody(body), isFalse);
+    });
+
+    test('mixdrop or streamtape mirror is playable', () {
+      const mix =
+          r'\\\"hosting_provider\\\":\\\"doodstream\\\"'
+          r'\\\"hosting_provider\\\":\\\"mixdrop\\\"';
+      const tape = r'\\\"hosting_provider\\\":\\\"streamtape\\\"';
+      expect(ApsMirrorFilter.playableBody(mix), isTrue);
+      expect(ApsMirrorFilter.playableBody(tape), isTrue);
+      expect(ApsMirrorFilter.playableBody('no mirrors here'), isFalse);
     });
   });
 

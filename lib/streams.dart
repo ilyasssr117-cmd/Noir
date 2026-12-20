@@ -1207,9 +1207,10 @@ abstract final class Streams {
 
   /// allpornstream: mirrors in the Next.js RSC payload as
   /// double-escaped embed_url + hosting_provider. Preference
-  /// mixdrop > streamtape > filemoon; doodstream-only fails
-  /// gracefully (Cloudflare blocks script clients) and a preview
-  /// mp4 is never returned.
+  /// mixdrop > streamtape > filemoon. Doodstream-only posts are
+  /// filtered out at search time (ApsMirrorFilter) and never shown;
+  /// we do not bypass its Cloudflare. A preview mp4 is never
+  /// returned.
   static Future<Resolved?> _allPornStream(String pageUrl) async {
     final page = await get(
       pageUrl,

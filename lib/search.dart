@@ -537,12 +537,26 @@ class StableResults {
   }
 
   bool _add(VideoItem v) {
-    if (v.thumb.trim().isEmpty || _items.length >= maxItems) return false;
-    if (!_keys.add(v.key)) return false;
+    if (v.thumb.trim().isEmpty) return false;
+    if (_keys.contains(v.key)) return false;
     // Same video from another source (100% title match, or title +
-    // exact duration): first shown wins, the duplicate never
-    // replaces/reorders the displayed item.
-    if (v.titleKey.isNotEmpty && !_titles.add(v.titleKey)) return false;
+    // exact duration): the position never changes, but a strictly
+    // more playable copy (higher sourceRank) swaps in place — a
+    // restricted mirror copy (allpornstream/feettube, rank 0) must
+    // never shadow a direct copy that arrives in a later batch.
+    if (v.titleKey.isNotEmpty && _titles.contains(v.titleKey)) {
+      final i = _items.indexWhere((e) => e.titleKey == v.titleKey);
+      if (i >= 0 && sourceRank(v) > sourceRank(_items[i])) {
+        _keys.remove(_items[i].key);
+        _keys.add(v.key);
+        _items[i] = v;
+        return true;
+      }
+      return false;
+    }
+    if (_items.length >= maxItems) return false;
+    _keys.add(v.key);
+    if (v.titleKey.isNotEmpty) _titles.add(v.titleKey);
     _items.add(v);
     return true;
   }
@@ -561,6 +575,73 @@ class StableResults {
   }
 
   bool get painted => _painted;
+}
+
+/// allpornstream mirror gate. Search cards carry no provider info,
+/// and a doodstream-only post can never play (Cloudflare blocks
+/// script clients; we do not bypass it). Every shown video must
+/// work, so each allpornstream card is verified against its post
+/// page before it may appear: only posts with a mixdrop, streamtape
+/// or filemoon mirror pass. Mirrors sit in the first ~140 KB of the
+/// RSC payload (measured), so the probe reads a capped prefix.
+/// Verdicts are cached per post for the session.
+abstract final class ApsMirrorFilter {
+  static const _playable = {'mixdrop', 'streamtape', 'filemoon'};
+  static final Map<String, bool> _verdicts = {};
+
+  static bool isAps(VideoItem v) =>
+      (Uri.tryParse(v.url)?.host.toLowerCase() ?? '').contains(
+        'allpornstream',
+      );
+
+  /// Providers named in a post page body (testable).
+  static Set<String> providersOf(String body) {
+    final flat = body
+        .replaceAll(r'\\"', '"')
+        .replaceAll(r'\"', '"')
+        .replaceAll(r'\/', '/');
+    return {
+      for (final m in RegExp(
+        r'"hosting_provider"\s*:\s*"([^"]+)"',
+      ).allMatches(flat))
+        m.group(1)!.toLowerCase(),
+    };
+  }
+
+  /// True only with a playable mirror; doodstream-only (or no
+  /// mirror info at all) is not playable.
+  static bool playableBody(String body) =>
+      providersOf(body).any(_playable.contains);
+
+  static Future<bool> _verify(VideoItem v) async {
+    final cached = _verdicts[v.url];
+    if (cached != null) return cached;
+    final r = await get(
+      v.url,
+      referer: v.url,
+      timeout: const Duration(seconds: 8),
+      maxBytes: 320 * 1024,
+    );
+    // Unverified = not shown: a card that might be doodstream-only
+    // must never surface and fail on tap.
+    final ok = r != null && playableBody(r.body);
+    _verdicts[v.url] = ok;
+    return ok;
+  }
+
+  /// Drop doodstream-only allpornstream items; other sources pass
+  /// through untouched. Probes run concurrently (network gate caps
+  /// sockets) while other sources keep streaming.
+  static Future<List<VideoItem>> filter(List<VideoItem> items) async {
+    if (!items.any(isAps)) return items;
+    final verdicts = await Future.wait([
+      for (final v in items) isAps(v) ? _verify(v) : Future.value(true),
+    ]);
+    return [
+      for (var i = 0; i < items.length; i++)
+        if (verdicts[i]) items[i],
+    ];
+  }
 }
 
 /// Aggregated search.
@@ -606,7 +687,14 @@ class Search {
       } catch (_) {
         continue;
       }
-      if (items.isNotEmpty) return items;
+      if (items.isNotEmpty) {
+        // allpornstream: hide doodstream-only posts before display.
+        if (s.host.contains('allpornstream')) {
+          items = await ApsMirrorFilter.filter(items);
+          if (_stale(ch, gen)) return const [];
+        }
+        return items;
+      }
       if (s.primary) break;
     }
     return const [];
@@ -650,6 +738,12 @@ class Search {
     var seed = const <VideoItem>[];
     if (cached != null) {
       seed = SearchParser.prepareSeed(cached.items, query);
+      // Cached allpornstream cards predate the mirror gate: verify
+      // them too, so a doodstream-only copy never paints from cache.
+      if (seed.any(ApsMirrorFilter.isAps)) {
+        seed = await ApsMirrorFilter.filter(seed);
+        if (_stale(channel, gen)) return;
+      }
       if (seed.isNotEmpty) {
         yield seed;
         shown = true;
