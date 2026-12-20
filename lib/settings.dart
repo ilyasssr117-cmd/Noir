@@ -13,7 +13,8 @@ import 'touch.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key});
+  final bool active;
+  const SettingsPage({super.key, this.active = true});
 
   /// Bumped after Clear Cache so the size row recomputes instead of
   /// keeping the stale FutureBuilder snapshot.
@@ -56,6 +57,7 @@ class SettingsPage extends StatelessWidget {
       builder: (_, __) => ColoredBox(
         color: N.groupBg,
         child: CustomScrollView(
+          primary: active,
           physics: scrollPhysics,
           scrollCacheExtent: const ScrollCacheExtent.pixels(700),
           slivers: [
@@ -95,8 +97,8 @@ class SettingsPage extends StatelessWidget {
                       value: !store.autoplay
                           ? 'Off'
                           : store.autoplayNext
-                              ? 'On + Next'
-                              : 'On',
+                          ? 'On + Next'
+                          : 'On',
                       onTap: () async {
                         final v = await showPicker<String>(
                           context,
@@ -104,8 +106,8 @@ class SettingsPage extends StatelessWidget {
                           selected: !store.autoplay
                               ? 'off'
                               : store.autoplayNext
-                                  ? 'next'
-                                  : 'on',
+                              ? 'next'
+                              : 'on',
                           options: const [
                             ('off', 'Off'),
                             ('on', 'Play on open'),
@@ -265,7 +267,8 @@ class _Group extends StatelessWidget {
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
         rows.add(
-            Divider(height: 0.5, thickness: 0.5, indent: 58, color: N.line));
+          Divider(height: 0.5, thickness: 0.5, indent: 58, color: N.line),
+        );
       }
       rows.add(children[i]);
     }
@@ -342,11 +345,7 @@ class _Row extends StatelessWidget {
                 color: N.red.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Icon(
-                icon,
-                size: 17,
-                color: N.red,
-              ),
+              child: Icon(icon, size: 17, color: N.red),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -355,10 +354,12 @@ class _Row extends StatelessWidget {
                 children: [
                   Text(title, style: N.label),
                   if (subtitle != null)
-                    Text(subtitle!,
-                        style: N.caption,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
+                    Text(
+                      subtitle!,
+                      style: N.caption,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                 ],
               ),
             ),
@@ -369,11 +370,7 @@ class _Row extends StatelessWidget {
             if (trailing != null)
               trailing!
             else if (onTap != null)
-              Icon(
-                CupertinoIcons.chevron_right,
-                size: 14,
-                color: N.faint,
-              ),
+              Icon(CupertinoIcons.chevron_right, size: 14, color: N.faint),
           ],
         ),
       ),

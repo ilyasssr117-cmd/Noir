@@ -16,7 +16,8 @@ import 'touch.dart';
 import 'widgets.dart';
 
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key});
+  final bool active;
+  const SearchPage({super.key, this.active = true});
   @override
   State<SearchPage> createState() => _SearchPageState();
 }
@@ -305,97 +306,105 @@ class _SearchPageState extends State<SearchPage> {
   Widget build(BuildContext context) {
     final store = Store.instance;
     final m = context.margin;
-    return CustomScrollView(
+    return PrimaryScrollController(
       controller: _scroll,
-      physics: scrollPhysics,
-      scrollCacheExtent: const ScrollCacheExtent.pixels(700),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      slivers: [
-        navBar(context, 'Search'),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(m, 8, m, 8),
-            child: _field(),
+      child: CustomScrollView(
+        controller: widget.active ? null : _scroll,
+        primary: widget.active,
+        physics: scrollPhysics,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(700),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          navBar(context, 'Search'),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(m, 8, m, 8),
+              child: _field(),
+            ),
           ),
-        ),
-        if (!_searched)
-          ListenableBuilder(
-            listenable: store,
-            builder: (_, __) {
-              final typed = _ctrl.text.trim().toLowerCase();
-              final items = typed.isEmpty
-                  ? store.searches
-                  : store.searches
-                        .where(
-                          (s) =>
-                              s.toLowerCase().startsWith(typed) &&
-                              s.toLowerCase() != typed,
-                        )
-                        .take(5)
-                        .toList();
-              if (typed.isEmpty && items.isEmpty) {
-                return const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Empty(
-                    icon: CupertinoIcons.search,
-                    title: 'Search NOIR',
-                    hint: 'Results appear as you type.',
+          if (!_searched)
+            ListenableBuilder(
+              listenable: store,
+              builder: (_, __) {
+                final typed = _ctrl.text.trim().toLowerCase();
+                final items = typed.isEmpty
+                    ? store.searches
+                    : store.searches
+                          .where(
+                            (s) =>
+                                s.toLowerCase().startsWith(typed) &&
+                                s.toLowerCase() != typed,
+                          )
+                          .take(5)
+                          .toList();
+                if (typed.isEmpty && items.isEmpty) {
+                  return const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Empty(
+                      icon: CupertinoIcons.search,
+                      title: 'Search NOIR',
+                      hint: 'Results appear as you type.',
+                    ),
+                  );
+                }
+                return SliverPadding(
+                  padding: EdgeInsets.only(bottom: context.dockInset),
+                  sliver: SliverList(
+                    delegate: SliverChildListDelegate([
+                      if (typed.isEmpty)
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(m, 8, m - 12, 0),
+                          child: Row(
+                            children: [
+                              Text('Recent', style: N.head),
+                              const Spacer(),
+                              NoirButton(
+                                label: 'Clear',
+                                style: NoirButtonStyle.tertiary,
+                                onPressed: store.clearSearches,
+                              ),
+                            ],
+                          ),
+                        ),
+                      for (final s in items) _row(s, m),
+                      if (typed.isNotEmpty && typed.length < _minLength)
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(m, 16, m, 0),
+                          child: Text(
+                            'Type at least three letters to search.',
+                            style: N.caption,
+                          ),
+                        ),
+                    ]),
                   ),
                 );
-              }
-              return SliverPadding(
-                padding: EdgeInsets.only(bottom: context.dockInset),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-                    if (typed.isEmpty)
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(m, 8, m - 12, 0),
-                        child: Row(
-                          children: [
-                            Text('Recent', style: N.head),
-                            const Spacer(),
-                            NoirButton(
-                              label: 'Clear',
-                              style: NoirButtonStyle.tertiary,
-                              onPressed: store.clearSearches,
-                            ),
-                          ],
-                        ),
-                      ),
-                    for (final s in items) _row(s, m),
-                    if (typed.isNotEmpty && typed.length < _minLength)
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(m, 16, m, 0),
-                        child: Text(
-                          'Type at least three letters to search.',
-                          style: N.caption,
-                        ),
-                      ),
-                  ]),
-                ),
-              );
-            },
-          )
-        else if (_loading && _videos.isEmpty)
-          const SliverSkeletonGrid()
-        else if (_videos.isEmpty)
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Empty(
-              icon: CupertinoIcons.search,
-              title: 'No Results',
-              hint: 'Try a different word or a shorter search.',
-              action: 'Clear Search',
-              onAction: _cancel,
+              },
+            )
+          else if (_loading && _videos.isEmpty)
+            const SliverSkeletonGrid()
+          else if (_videos.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Empty(
+                icon: CupertinoIcons.search,
+                title: 'No Results',
+                hint: 'Try a different word or a shorter search.',
+                action: 'Clear Search',
+                onAction: _cancel,
+              ),
+            )
+          else ...[
+            SliverVideoGrid(
+              videos: _videos,
+              top: 8,
+              bottom: _maxPage > 1 ? 4 : null,
             ),
-          )
-        else ...[
-          SliverVideoGrid(videos: _videos, top: 8, bottom: _maxPage > 1 ? 4 : null),
-          SliverToBoxAdapter(
-            child: PageBar(page: _page, maxPage: _maxPage, onPage: _goPage),
-          ),
+            SliverToBoxAdapter(
+              child: PageBar(page: _page, maxPage: _maxPage, onPage: _goPage),
+            ),
+          ],
         ],
-      ],
+      ),
     );
   }
 }

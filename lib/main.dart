@@ -162,11 +162,17 @@ class _ShellState extends State<Shell> {
   /// with the new palette (state survives: same types, no keys).
   final _pagesByBrightness = <Brightness, List<Widget>>{};
 
-  List<Widget> _pages(Brightness b) => _pagesByBrightness.putIfAbsent(
-        b,
-        // Not const: identical instances would skip the palette rebuild.
-        () => [HomePage(), SearchPage(), LibraryPage(), SettingsPage()],
-      );
+  List<Widget> _pages(Brightness b) {
+    // Fresh instances each build: palette rebuild + active-tab flag
+    // for status-bar scroll-to-top (state survives: same types).
+    _pagesByBrightness[b] = [
+      HomePage(active: _tab == NoirTab.home),
+      SearchPage(active: _tab == NoirTab.search),
+      LibraryPage(active: _tab == NoirTab.library),
+      SettingsPage(active: _tab == NoirTab.settings),
+    ];
+    return _pagesByBrightness[b]!;
+  }
 
   void _select(NoirTab t) {
     if (t == _tab) return;

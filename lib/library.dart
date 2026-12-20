@@ -11,7 +11,8 @@ import 'watch.dart';
 import 'widgets.dart';
 
 class LibraryPage extends StatefulWidget {
-  const LibraryPage({super.key});
+  final bool active;
+  const LibraryPage({super.key, this.active = true});
   @override
   State<LibraryPage> createState() => _LibraryPageState();
 }
@@ -34,6 +35,7 @@ class _LibraryPageState extends State<LibraryPage> {
             ? active.isEmpty && store.downloads.isEmpty
             : list.isEmpty;
         return CustomScrollView(
+          primary: widget.active,
           physics: scrollPhysics,
           slivers: [
             navBar(context, 'Library'),
@@ -89,16 +91,17 @@ class _LibraryPageState extends State<LibraryPage> {
     final percent = (t.progress * 100).floor();
     final size = t.totalBytes > 0
         ? '${DownloadEngine.formatBytes(t.receivedBytes)} of '
-            '${DownloadEngine.formatBytes(t.totalBytes)}'
+              '${DownloadEngine.formatBytes(t.totalBytes)}'
         : DownloadEngine.formatBytes(t.receivedBytes);
     final speed = t.speedLabel.isEmpty ? '' : ' · ${t.speedLabel}';
     final eta = t.etaSeconds == null
         ? ''
         : ' · ${t.etaSeconds! >= 60 ? '${(t.etaSeconds! / 60).ceil()} min left' : '${t.etaSeconds}s left'}';
     final status = switch (t.state) {
-      DownloadState.downloading => t.totalBytes > 0
-          ? 'Downloading · $percent% · $size$speed$eta'
-          : 'Downloading · $size$speed',
+      DownloadState.downloading =>
+        t.totalBytes > 0
+            ? 'Downloading · $percent% · $size$speed$eta'
+            : 'Downloading · $size$speed',
       DownloadState.paused =>
         t.totalBytes > 0 ? 'Paused · $percent% · $size' : 'Paused · $size',
       DownloadState.failed =>
@@ -156,9 +159,7 @@ class _LibraryPageState extends State<LibraryPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: N.caption.copyWith(
-                            fontFeatures: const [
-                              FontFeature.tabularFigures()
-                            ],
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                         if (t.notice != null) ...[
@@ -177,10 +178,11 @@ class _LibraryPageState extends State<LibraryPage> {
                             value: t.totalBytes > 0
                                 ? t.progress
                                 : (t.state == DownloadState.downloading
-                                    ? null
-                                    : 0),
+                                      ? null
+                                      : 0),
                             minHeight: 3,
-                            color: t.state == DownloadState.paused ||
+                            color:
+                                t.state == DownloadState.paused ||
                                     t.state == DownloadState.failed
                                 ? N.faint
                                 : N.red,
@@ -268,9 +270,9 @@ class _LibraryPageState extends State<LibraryPage> {
             Expanded(
               child: Tap(
                 pressedOpacity: 0.7,
-                onTap: () => Navigator.of(context).push(
-                  pageRoute(context, (_) => WatchPage(video: v)),
-                ),
+                onTap: () => Navigator.of(
+                  context,
+                ).push(pageRoute(context, (_) => WatchPage(video: v))),
                 child: Row(
                   children: [
                     SizedBox(
@@ -334,9 +336,9 @@ class _LibraryPageState extends State<LibraryPage> {
               pressedOpacity: 0.7,
               onTap: deleting
                   ? null
-                  : () => Navigator.of(context).push(
-                        pageRoute(context, (_) => WatchPage(video: v)),
-                      ),
+                  : () => Navigator.of(
+                      context,
+                    ).push(pageRoute(context, (_) => WatchPage(video: v))),
               child: Row(
                 children: [
                   SizedBox(
@@ -378,10 +380,10 @@ class _LibraryPageState extends State<LibraryPage> {
                             final size = snap.data;
                             final text = size != null
                                 ? '${DownloadEngine.formatBytes(size)} · '
-                                    '${v.duration}'
+                                      '${v.duration}'
                                 : snap.connectionState == ConnectionState.done
-                                    ? 'File missing · ${v.duration}'
-                                    : v.duration;
+                                ? 'File missing · ${v.duration}'
+                                : v.duration;
                             return Text(text, style: N.caption);
                           },
                         ),

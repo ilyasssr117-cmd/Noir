@@ -8,6 +8,11 @@ const kUA =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 '
     '(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 
+/// Desktop UA for sources that serve fewer cards to mobile (pornone).
+const kDesktopUA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 /// Cookie jar. Many CDNs bind the stream URL to the session cookie set
 /// by the search/watch page: without it the same URL 403s, with it the
 /// Range request returns 206 (measured). Dart http keeps no jar, so we
@@ -62,7 +67,11 @@ String? cookieHeaderFor(String url) {
 
 /// Referer is ALWAYS sent. When [forUrl] is given, session cookies for
 /// that host ride along too (stream CDNs require them).
-Map<String, String> headers(String referer, {String? forUrl}) {
+Map<String, String> headers(
+  String referer, {
+  String? forUrl,
+  bool desktopUa = false,
+}) {
   // Session cookies live on the REFERER host (watchporn.to sets
   // __ddg*/PHPSESSID/kt_acctoken) while the stream is served by a
   // different CDN host (srv47.zload.cc). Looking cookies up only by
@@ -75,7 +84,7 @@ Map<String, String> headers(String referer, {String? forUrl}) {
   };
   final cookie = jars.isEmpty ? null : jars.join('; ');
   return {
-    'User-Agent': kUA,
+    'User-Agent': desktopUa ? kDesktopUA : kUA,
     'Referer': referer.isEmpty ? 'https://www.google.com/' : referer,
     'Accept': 'text/html,application/xhtml+xml,application/json,*/*',
     'Accept-Language': 'en-US,en;q=0.9',
@@ -137,13 +146,22 @@ Future<http.Response?> get(
   Duration timeout = const Duration(seconds: 6),
   int maxBytes = _maxBody,
   bool Function()? cancelled,
+  bool desktopUa = false,
+  Map<String, String> extraHeaders = const {},
 }) async {
   await _pageGate.acquire();
   try {
     if (cancelled?.call() ?? false) return null;
     NetStats.pageGets++;
     final req = http.Request('GET', Uri.parse(url))
-      ..headers.addAll(headers(referer.isEmpty ? url : referer, forUrl: url));
+      ..headers.addAll({
+        ...headers(
+          referer.isEmpty ? url : referer,
+          forUrl: url,
+          desktopUa: desktopUa,
+        ),
+        ...extraHeaders,
+      });
     final resp = await _client.send(req).timeout(timeout);
     _captureCookies(url, resp.headers);
     if (resp.statusCode < 200 || resp.statusCode >= 400) {
@@ -216,10 +234,7 @@ final Map<String, Future<ProbeResult>> _probeFlight = {};
 /// from the failed attempt.
 void clearProbeCache() => _probeCache.clear();
 
-Future<ProbeResult> probe(
-  String url,
-  String referer,
-) {
+Future<ProbeResult> probe(String url, String referer) {
   final hit = _probeCache[url];
   if (hit != null) return Future.value(hit);
   return _probeFlight.putIfAbsent(url, () async {
@@ -234,10 +249,7 @@ Future<ProbeResult> probe(
   });
 }
 
-Future<ProbeResult> _probe(
-  String url,
-  String referer,
-) async {
+Future<ProbeResult> _probe(String url, String referer) async {
   NetStats.probes++;
   final h = headers(referer, forUrl: url);
   try {
@@ -277,7 +289,8 @@ Future<ProbeResult> _probe(
       await sub.asFuture<void>().timeout(const Duration(seconds: 3));
     } catch (_) {}
     await sub.cancel();
-    final ok = (r.statusCode == 200 || r.statusCode == 206) &&
+    final ok =
+        (r.statusCode == 200 || r.statusCode == 206) &&
         (_isVideoType(type, url) || _hasVideoMagic(head));
     return (ok: ok, type: type, bytes: total, head: head);
   } catch (_) {
@@ -301,8 +314,7 @@ bool _isVideoType(String type, String url) {
 
 /// Magic bytes: mp4/mov 'ftyp' box at offset 4, HLS '#EXTM3U', TS sync.
 bool _hasVideoMagic(List<int> head) {
-  if (head.length >= 8 &&
-      String.fromCharCodes(head.sublist(4, 8)) == 'ftyp') {
+  if (head.length >= 8 && String.fromCharCodes(head.sublist(4, 8)) == 'ftyp') {
     return true;
   }
   if (head.length >= 7 &&
@@ -310,4 +322,39 @@ bool _hasVideoMagic(List<int> head) {
     return true;
   }
   return head.isNotEmpty && head.first == 0x47; // MPEG-TS sync byte
+}
+
+/// Raw-bytes GET for binary player APIs (feettube AES key/manifest,
+/// encrypted segments). Same gate, cookies and referer rules as [get];
+/// returns null on non-2xx/3xx or error.
+Future<Uint8List?> getBytes(
+  String url, {
+  String referer = '',
+  Duration timeout = const Duration(seconds: 15),
+  Map<String, String> extraHeaders = const {},
+}) async {
+  await _pageGate.acquire();
+  try {
+    NetStats.pageGets++;
+    final req = http.Request('GET', Uri.parse(url))
+      ..headers.addAll({
+        ...headers(referer.isEmpty ? url : referer, forUrl: url),
+        ...extraHeaders,
+      });
+    final resp = await _client.send(req).timeout(timeout);
+    _captureCookies(url, resp.headers);
+    if (resp.statusCode < 200 || resp.statusCode >= 400) {
+      await resp.stream.drain<void>().catchError((_) {});
+      return null;
+    }
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in resp.stream.timeout(timeout)) {
+      out.add(chunk);
+    }
+    return out.takeBytes();
+  } catch (_) {
+    return null;
+  } finally {
+    _pageGate.release();
+  }
 }

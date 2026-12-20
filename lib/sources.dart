@@ -20,11 +20,16 @@ class SourceDef {
   /// (evidence comment at that source).
   final String? pageTemplate;
   final bool primary;
+
+  /// Some sites serve a reduced card set to mobile UA (pornone:
+  /// 12 cards iPhone vs 36 desktop, verified 2026-12-20).
+  final bool desktopUa;
   const SourceDef(
     this.host,
     this.templates, {
     this.primary = false,
     this.pageTemplate,
+    this.desktopUa = false,
   });
   List<String> urlsFor(String q) {
     final enc = Uri.encodeQueryComponent(q);
@@ -167,7 +172,6 @@ const List<SourceDef> kSources = [
     pageTemplate:
         'https://leak.xxx/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
   ), // verified: 24 cards
-
   // page1 only: 403 from VM, pagination unverifiable
   SourceDef('pimpbunny.com', [
     'https://pimpbunny.com/search/{slug}/',
@@ -224,7 +228,6 @@ const List<SourceDef> kSources = [
     pageTemplate:
         'https://tsthots.com/search/?q={q}&mode=async&function=get_block&block_id=list_videos_videos_list_search_result&from_videos={page}&q={q}',
   ), // verified: 23 cards
-
   // page1 only: 403 from VM, pagination unverifiable
   SourceDef('ultrathots.com', [
     'https://ultrathots.com/search/?q={q}',
@@ -306,6 +309,39 @@ const List<SourceDef> kSources = [
     'https://leakslove.com/?s={q}',
   ], pageTemplate: 'https://leakslove.com/page/{page}/?s={q}'),
   // verified: 19 cards, lplaygo packed config
+  // Added 2026-12-20, each checked with real requests (notes files):
+  SourceDef(
+    'pornone.com',
+    ['https://pornone.com/search?q={q}'],
+    primary: true,
+    desktopUa: true,
+    pageTemplate: 'https://pornone.com/search/{page}?q={q}',
+  ), // 35 cards, vid2 signed mp4, playback verified from VM
+  SourceDef(
+    'www.fpo.xxx',
+    ['https://www.fpo.xxx/search/{slug}/'],
+    primary: true,
+    pageTemplate: 'https://www.fpo.xxx/search/{slug}/?from_videos={page}',
+  ), // 24 cards data-original thumbs, KVS get_file, user-verified playback
+  SourceDef(
+    'www.thepornbang.com',
+    ['https://www.thepornbang.com/search/{slug}/'],
+    primary: true,
+    pageTemplate: 'https://www.thepornbang.com/search/{slug}/{page}/',
+  ), // 24 cards, KVS get_stream, user-verified playback
+  SourceDef(
+    'allpornstream.com',
+    ['https://allpornstream.com/posts?search={q}'],
+    primary: true,
+    pageTemplate: 'https://allpornstream.com/posts?search={q}&page={page}',
+  ), // 24 JSON-LD cards, mixdrop/streamtape mirrors, user-verified
+  SourceDef(
+    'feettube.net',
+    ['https://feettube.net/tag/{slug}/'],
+    primary: true,
+    pageTemplate: 'https://feettube.net/tag/{slug}/page/{page}/',
+  ), // tag/studio listings carry time_dur (search template does not);
+  // 64 cards/page, xtremestream HLS + AES-segment playback
 ];
 
 List<SourceDef> buildSources() => List.of(kSources);

@@ -2,10 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noir/sources.dart';
 
 void main() {
-  test('36 sources have verified page template, 4 page-1 only', () {
+  test('41 sources have verified page template, 4 page-1 only', () {
     final withPage = kSources.where((s) => s.pageTemplate != null).length;
-    expect(kSources.length, 40);
-    expect(withPage, 36);
+    expect(kSources.length, 45);
+    expect(withPage, 41);
   });
 
   test('page 1 urls unchanged, page 2 uses verified template', () {

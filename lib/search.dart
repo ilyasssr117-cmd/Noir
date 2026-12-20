@@ -153,7 +153,13 @@ abstract final class SearchParser {
     return 0;
   }
 
-  static bool _relevant(String title, String url, String query) {
+  /// Relevance for one card/item against [query].
+  ///
+  /// With 2+ significant words EVERY word must hit (title + decoded URL,
+  /// feet/foot synonym per word): "diva nisrin" must not pass a generic
+  /// "diva" video that has nothing to do with "nisrin". One significant
+  /// word behaves as before (Home categories are single-word).
+  static bool relevant(String title, String url, String query) {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return true;
     // Unicode-aware words: an Arabic (or any non-Latin) query must match
@@ -176,7 +182,32 @@ abstract final class SearchParser {
         hay.contains(w) ||
         (w == 'feet' && hay.contains('foot')) ||
         (w == 'foot' && hay.contains('feet'));
-    return words.any(hit);
+    return words.every(hit);
+  }
+
+  /// Cache seed hygiene, applied BEFORE first paint only.
+  ///
+  /// Cached items are re-checked against the current query (a stale or
+  /// polluted cache must not freeze unrelated titles on top now that
+  /// displayed order never changes) and sorted by score descending, so
+  /// exact-phrase items lead from the first frame. Scores are recomputed
+  /// because disk-cache items carry score 0 (not persisted). Ties keep
+  /// their cached order. After first paint nothing reorders: late
+  /// network arrivals still append below (see StableResults).
+  static List<VideoItem> prepareSeed(List<VideoItem> items, String query) {
+    final kept = <(int, VideoItem)>[
+      for (var i = 0; i < items.length; i++)
+        if (relevant(items[i].title, items[i].url, query)) (i, items[i]),
+    ];
+    kept.sort((a, b) {
+      final byScore = _score(
+        b.$2.title,
+        b.$2.url,
+        query,
+      ).compareTo(_score(a.$2.title, a.$2.url, query));
+      return byScore != 0 ? byScore : a.$1.compareTo(b.$1);
+    });
+    return [for (final e in kept) e.$2];
   }
 
   static bool _junk(String title, String url) {
@@ -279,6 +310,9 @@ abstract final class SearchParser {
     if (body.trimLeft().startsWith('{')) {
       return _parseJson(body, pageUrl, query);
     }
+    if (pageUrl.contains('allpornstream.com')) {
+      return _parseAllPornStream(body, pageUrl, query);
+    }
     final doc = hp.parse(body);
     final out = <VideoItem>[];
     final seen = <String>{};
@@ -305,7 +339,7 @@ abstract final class SearchParser {
       } catch (_) {
         continue;
       }
-      if (_junk(title, url) || !_relevant(title, url, query)) continue;
+      if (_junk(title, url) || !relevant(title, url, query)) continue;
       final item = VideoItem(
         title: title,
         url: url,
@@ -318,6 +352,55 @@ abstract final class SearchParser {
       if (out.length >= 40) break;
     }
     if (noResult && out.length < 3) return const [];
+    return out;
+  }
+
+  /// allpornstream: cards live in the Next.js RSC payload as escaped
+  /// JSON-LD VideoObject entries (url/name/thumbnailUrl/duration PT).
+  /// Preview mp4s on the page are never candidates.
+  static List<VideoItem> _parseAllPornStream(
+    String body,
+    String pageUrl,
+    String query,
+  ) {
+    final flat = body
+        .replaceAll(r'\\"', '"')
+        .replaceAll(r'\"', '"')
+        .replaceAll(r'\/', '/');
+    final out = <VideoItem>[];
+    final seen = <String>{};
+    final re = RegExp(
+      r'"@type":"VideoObject","@id":"(https://allpornstream\.com/post/[^"]+)"'
+      r'.*?"name":"((?:[^"\\]|\\.)*)"'
+      r'.*?"thumbnailUrl":\["([^"]+)"'
+      r'.*?"duration":"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?"',
+      dotAll: true,
+    );
+    for (final m in re.allMatches(flat)) {
+      final url = m.group(1)!;
+      var title = m.group(2)!;
+      try {
+        title = jsonDecode('"$title"').toString();
+      } catch (_) {}
+      title = title.trim();
+      final thumb = m.group(3)!;
+      final seconds =
+          (int.tryParse(m.group(4) ?? '') ?? 0) * 3600 +
+          (int.tryParse(m.group(5) ?? '') ?? 0) * 60 +
+          (int.tryParse(m.group(6) ?? '') ?? 0);
+      if (title.isEmpty || thumb.isEmpty || seconds < 30) continue;
+      if (_junk(title, url) || !relevant(title, url, query)) continue;
+      final item = VideoItem(
+        title: title,
+        url: url,
+        thumb: thumb,
+        seconds: seconds,
+        referer: pageUrl,
+        score: _score(title, url, query),
+      );
+      if (seen.add(item.key)) out.add(item);
+      if (out.length >= 40) break;
+    }
     return out;
   }
 
@@ -342,7 +425,7 @@ abstract final class SearchParser {
             seconds < 30) {
           continue;
         }
-        if (_junk(title, url) || !_relevant(title, url, query)) continue;
+        if (_junk(title, url) || !relevant(title, url, query)) continue;
         out.add(
           VideoItem(
             title: title,
@@ -368,7 +451,6 @@ class _Entry {
   bool get fresh => DateTime.now().difference(at) < Search.ttl;
 }
 
-
 /// Order-stable result merger.
 ///
 /// Once an item is displayed its position NEVER changes: late sources
@@ -377,7 +459,7 @@ class _Entry {
 /// and inside each later batch before it is appended.
 class StableResults {
   StableResults([List<VideoItem> seed = const []]) {
-    for (final v in seed) {
+    for (final v in dedupeBatch(seed)) {
       _add(v);
     }
     _painted = _items.isNotEmpty;
@@ -392,12 +474,75 @@ class StableResults {
   List<VideoItem> get items => List.unmodifiable(_items);
   bool get isEmpty => _items.isEmpty;
 
+  /// Download-friendliness of the copy's source (higher = better):
+  /// direct signed mp4 / unrestricted first, mirror-embed and
+  /// encrypted-segment sources last. Unknown hosts sit in the middle;
+  /// ties keep arrival order (one copy kept either way).
+  static int sourceRank(VideoItem v) {
+    final host = Uri.tryParse(v.url)?.host.toLowerCase() ?? '';
+    if (host.contains('allpornstream') || host.contains('feettube')) {
+      return 0; // mirror embeds / AES segments: most restricted
+    }
+    if (host.contains('fullporner') ||
+        host.contains('thotchicks') ||
+        host.contains('hornyleak') ||
+        host.contains('leakporner') ||
+        host.contains('leakslove')) {
+      return 1; // token/short-TTL extraction
+    }
+    if (host.contains('pornone') ||
+        host.contains('fpo.xxx') ||
+        host.contains('thepornbang') ||
+        host.contains('watchporn') ||
+        host.contains('ifuqyou') ||
+        host.contains('eporner') ||
+        host.contains('youjizz')) {
+      return 3; // direct mp4, fast unrestricted download
+    }
+    return 2;
+  }
+
+  /// Cross-site dedupe within one not-yet-displayed batch: same
+  /// normalized title AND exactly same duration, OR a 100% title
+  /// match, is the same video — keep the best copy (sourceRank,
+  /// then score, then arrival). Displayed items are never touched:
+  /// a later duplicate is dropped by _add, never swapped in.
+  static List<VideoItem> dedupeBatch(List<VideoItem> batch) {
+    final best = <String, (int, VideoItem)>{};
+    final order = <String>[];
+    for (var i = 0; i < batch.length; i++) {
+      final v = batch[i];
+      if (v.titleKey.isEmpty) {
+        order.add('#$i');
+        best['#$i'] = (i, v);
+        continue;
+      }
+      // 100% title match dedupes regardless of duration; the
+      // title+exact-duration rule is subsumed by the title key, so
+      // one key implements both halves of the spec.
+      final key = v.titleKey;
+      final cur = best[key];
+      if (cur == null) {
+        best[key] = (i, v);
+        order.add(key);
+      } else {
+        final a = cur.$2;
+        final better =
+            sourceRank(v) > sourceRank(a) ||
+            (sourceRank(v) == sourceRank(a) && v.score > a.score);
+        if (better) best[key] = (cur.$1, v);
+      }
+    }
+    return [for (final k in order) best[k]!.$2];
+  }
+
   bool _add(VideoItem v) {
     if (v.thumb.trim().isEmpty || _items.length >= maxItems) return false;
     if (!_keys.add(v.key)) return false;
-    // Same title+duration from another source: first shown wins, the
-    // duplicate never replaces/reorders the displayed item.
-    if (!_titles.add('${v.titleKey}|${v.seconds ~/ 30}')) return false;
+    // Same video from another source (100% title match, or title +
+    // exact duration): first shown wins, the duplicate never
+    // replaces/reorders the displayed item.
+    if (v.titleKey.isNotEmpty && !_titles.add(v.titleKey)) return false;
     _items.add(v);
     return true;
   }
@@ -405,7 +550,8 @@ class StableResults {
   /// Returns true if anything new was appended.
   bool addBatch(List<VideoItem> batch) {
     if (batch.isEmpty) return false;
-    final sorted = [...batch]..sort((a, b) => b.score.compareTo(a.score));
+    final sorted = dedupeBatch(batch)
+      ..sort((a, b) => b.score.compareTo(a.score));
     var changed = false;
     for (final v in sorted) {
       if (_add(v)) changed = true;
@@ -451,6 +597,7 @@ class Search {
         referer: url,
         timeout: Duration(seconds: s.primary ? 8 : 5),
         cancelled: () => _stale(ch, gen),
+        desktopUa: s.desktopUa,
       );
       if (r == null || _stale(ch, gen)) continue;
       List<VideoItem> items;
@@ -496,17 +643,25 @@ class Search {
         _mem[key] = cached;
       }
     }
+    // Never yield the raw cache: filter + sort it first (prepareSeed),
+    // so a polluted cache cannot freeze unrelated titles on top. If
+    // filtering empties it, there is no cache paint (skeleton, then
+    // network) and the refreshed result overwrites the bad entry.
+    var seed = const <VideoItem>[];
     if (cached != null) {
-      yield cached.items;
-      shown = true;
-      // No fresh-cache shortcut: every search queries ALL 40 verified
+      seed = SearchParser.prepareSeed(cached.items, query);
+      if (seed.isNotEmpty) {
+        yield seed;
+        shown = true;
+      }
+      // No fresh-cache shortcut: every search queries ALL 45 verified
       // sources, cache only paints instantly while they run.
     }
 
     // 2) Network: every source at once, gate-limited, progressive.
-    // Displayed order is frozen: cached items keep their places and
-    // late arrivals append below only (see StableResults).
-    final stable = StableResults(cached?.items ?? const []);
+    // Displayed order is frozen from first paint: seed items keep their
+    // places and late arrivals append below only (see StableResults).
+    final stable = StableResults(seed);
     var queried = 0;
     final clock = Stopwatch()..start();
     var lastYield = -1000;

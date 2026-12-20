@@ -152,8 +152,12 @@ class _WatchPageState extends State<WatchPage> {
       }
       return;
     }
-    _play(WatchPage.startIndexFor(
-        _candidates, _retryLow ? 'low' : Store.instance.quality));
+    _play(
+      WatchPage.startIndexFor(
+        _candidates,
+        _retryLow ? 'low' : Store.instance.quality,
+      ),
+    );
   }
 
   bool _durationOk(Duration actual) {
@@ -168,11 +172,7 @@ class _WatchPageState extends State<WatchPage> {
   /// setting" (first load); recovery and quality switches pass the
   /// actual playing state so a paused video stays paused and a playing
   /// one resumes even with autoplay off.
-  Future<void> _play(
-    int i, {
-    Duration? resumeAt,
-    bool? playAfter,
-  }) async {
+  Future<void> _play(int i, {Duration? resumeAt, bool? playAfter}) async {
     if (_busy || i < 0 || i >= _candidates.length) return;
     // Exactly one controller per candidate: re-entering _play for the
     // candidate already loaded (rebuild, double tap, listener echo)
@@ -202,8 +202,8 @@ class _WatchPageState extends State<WatchPage> {
             formatHint: _candidates[i].hls
                 ? VideoFormat.hls
                 : _candidates[i].progressive
-                    ? VideoFormat.other
-                    : null,
+                ? VideoFormat.other
+                : null,
           );
     try {
       // Generous init window: slow CDNs (zload remote_control.php)
@@ -250,17 +250,19 @@ class _WatchPageState extends State<WatchPage> {
             .setPlaybackSpeed(Store.instance.speed)
             .timeout(const Duration(seconds: 3));
       } catch (_) {}
-      final resume = resumeAt ??
+      final resume =
+          resumeAt ??
           Duration(
-            seconds: (Store.instance.progressOf(widget.video) *
-                    c.value.duration.inSeconds)
-                .round(),
+            seconds:
+                (Store.instance.progressOf(widget.video) *
+                        c.value.duration.inSeconds)
+                    .round(),
           );
       final seekWanted = resumeAt != null
           ? resume > Duration.zero &&
-              resume < c.value.duration - const Duration(seconds: 2)
+                resume < c.value.duration - const Duration(seconds: 2)
           : resume > const Duration(seconds: 5) &&
-              resume < c.value.duration - const Duration(seconds: 10);
+                resume < c.value.duration - const Duration(seconds: 10);
       if (seekWanted && _player == c) {
         try {
           await c.seekTo(resume).timeout(const Duration(seconds: 5));
@@ -348,7 +350,8 @@ class _WatchPageState extends State<WatchPage> {
     }
     final v = c.value;
     final now = DateTime.now();
-    final ended = v.duration > Duration.zero &&
+    final ended =
+        v.duration > Duration.zero &&
         v.position >= v.duration - const Duration(milliseconds: 400);
     if (!v.isPlaying || ended) {
       _resetWatchdogBaselines(position: v.position);
@@ -441,8 +444,9 @@ class _WatchPageState extends State<WatchPage> {
         Store.instance.setProgress(widget.video, 1);
         if (Store.instance.autoplayNext && !_advanced) {
           _advanced = true;
-          final rest =
-              widget.related.where((e) => e.key != widget.video.key).toList();
+          final rest = widget.related
+              .where((e) => e.key != widget.video.key)
+              .toList();
           if (rest.isNotEmpty) {
             Navigator.of(context).pushReplacement(
               pageRoute(
@@ -512,7 +516,8 @@ class _WatchPageState extends State<WatchPage> {
     if (_pendingRecovery) {
       _pendingRecovery = false;
       final v = _player?.value;
-      final stillStuck = v != null &&
+      final stillStuck =
+          v != null &&
           (v.hasError ||
               v.isBuffering ||
               (v.isPlaying &&
@@ -613,10 +618,11 @@ class _WatchPageState extends State<WatchPage> {
               // Indicator on the tapped half, accumulating; controls
               // are NOT forced visible by a skip.
               setState(() {
-                _skipTotal =
-                    accumulateSkip(_skipTotal, _flashForward, forward);
+                _skipTotal = accumulateSkip(_skipTotal, _flashForward, forward);
                 _flashForward = forward;
-                _flash = '${forward ? '+' : '-'}$_skipTotal' 's';
+                _flash =
+                    '${forward ? '+' : '-'}$_skipTotal'
+                    's';
               });
               _flashTimer?.cancel();
               _flashTimer = Timer(const Duration(milliseconds: 700), () {
@@ -692,8 +698,12 @@ class _WatchPageState extends State<WatchPage> {
 
   /// One compact action chip: icon over short label, single row.
   /// Label scales down instead of truncating (Downloaded always fits).
-  Widget _action(IconData icon, String label, VoidCallback onTap,
-      {Color? tint}) {
+  Widget _action(
+    IconData icon,
+    String label,
+    VoidCallback onTap, {
+    Color? tint,
+  }) {
     return Pressable(
       semanticLabel: label,
       onTap: onTap,
@@ -739,36 +749,32 @@ class _WatchPageState extends State<WatchPage> {
       );
     }
     if (task == null) {
-      return _action(
-        CupertinoIcons.arrow_down_circle,
-        'Download',
-        () {
-          dl.download(widget.video);
-          toast(context, 'Downloading. Find it in Library.');
-        },
-      );
+      return _action(CupertinoIcons.arrow_down_circle, 'Download', () {
+        dl.download(widget.video);
+        toast(context, 'Downloading. Find it in Library.');
+      });
     }
     return switch (task.state) {
       DownloadState.downloading => _action(
-          CupertinoIcons.pause_circle,
-          'Pause',
-          () => dl.pause(task),
-        ),
+        CupertinoIcons.pause_circle,
+        'Pause',
+        () => dl.pause(task),
+      ),
       DownloadState.paused => _action(
-          CupertinoIcons.play_circle,
-          'Resume',
-          () => dl.resume(task),
-        ),
+        CupertinoIcons.play_circle,
+        'Resume',
+        () => dl.resume(task),
+      ),
       DownloadState.failed => _action(
-          CupertinoIcons.arrow_clockwise,
-          'Retry',
-          () => dl.resume(task),
-        ),
+        CupertinoIcons.arrow_clockwise,
+        'Retry',
+        () => dl.resume(task),
+      ),
       _ => _action(
-          CupertinoIcons.arrow_down_circle,
-          'Download',
-          () => dl.download(widget.video),
-        ),
+        CupertinoIcons.arrow_down_circle,
+        'Download',
+        () => dl.download(widget.video),
+      ),
     };
   }
 
@@ -778,11 +784,12 @@ class _WatchPageState extends State<WatchPage> {
     final dl = Downloads.instance;
     final size = task.totalBytes > 0
         ? '${DownloadEngine.formatBytes(task.receivedBytes)} of '
-            '${DownloadEngine.formatBytes(task.totalBytes)}'
+              '${DownloadEngine.formatBytes(task.totalBytes)}'
         : DownloadEngine.formatBytes(task.receivedBytes);
     final label = switch (task.state) {
-      DownloadState.downloading => 'Downloading ${task.percent}% · $size'
-          '${task.speedLabel.isEmpty ? '' : ' · ${task.speedLabel}'}',
+      DownloadState.downloading =>
+        'Downloading ${task.percent}% · $size'
+            '${task.speedLabel.isEmpty ? '' : ' · ${task.speedLabel}'}',
       DownloadState.paused => 'Paused · ${task.percent}% · $size',
       DownloadState.failed =>
         'Failed${task.error == null ? '' : ' · ${task.error}'} · $size kept',
@@ -856,6 +863,8 @@ class _WatchPageState extends State<WatchPage> {
       backgroundColor: N.bg,
       appBar: const NoirTopBar(title: Wordmark(mark: 24)),
       body: ListView(
+        // Primary scroll view: iOS status-bar tap returns to top.
+        primary: true,
         physics: scrollPhysics,
         padding: EdgeInsets.only(bottom: 32 + context.safe.bottom),
         scrollCacheExtent: const ScrollCacheExtent.pixels(700),
@@ -883,8 +892,9 @@ class _WatchPageState extends State<WatchPage> {
                 final fav = store.isFav(widget.video);
                 final dl = Downloads.instance;
                 final task = dl.taskFor(widget.video);
-                final downloaded =
-                    store.downloads.any((v) => v.key == widget.video.key);
+                final downloaded = store.downloads.any(
+                  (v) => v.key == widget.video.key,
+                );
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -930,7 +940,10 @@ class _WatchPageState extends State<WatchPage> {
                                 final f = await dl.localFile(widget.video);
                                 if (f != null && context.mounted) {
                                   await SaveToPhone.share(
-                                      context, f, widget.video.title);
+                                    context,
+                                    f,
+                                    widget.video.title,
+                                  );
                                 }
                               },
                             ),
