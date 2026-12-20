@@ -368,6 +368,55 @@ class _Entry {
   bool get fresh => DateTime.now().difference(at) < Search.ttl;
 }
 
+
+/// Order-stable result merger.
+///
+/// Once an item is displayed its position NEVER changes: late sources
+/// append below existing items only. Sorting by score (exact-phrase
+/// promotion) happens only inside the first batch, before first paint,
+/// and inside each later batch before it is appended.
+class StableResults {
+  StableResults([List<VideoItem> seed = const []]) {
+    for (final v in seed) {
+      _add(v);
+    }
+    _painted = _items.isNotEmpty;
+  }
+
+  static const maxItems = 240;
+  final List<VideoItem> _items = [];
+  final Set<String> _keys = {};
+  final Set<String> _titles = {};
+  bool _painted = false;
+
+  List<VideoItem> get items => List.unmodifiable(_items);
+  bool get isEmpty => _items.isEmpty;
+
+  bool _add(VideoItem v) {
+    if (v.thumb.trim().isEmpty || _items.length >= maxItems) return false;
+    if (!_keys.add(v.key)) return false;
+    // Same title+duration from another source: first shown wins, the
+    // duplicate never replaces/reorders the displayed item.
+    if (!_titles.add('${v.titleKey}|${v.seconds ~/ 30}')) return false;
+    _items.add(v);
+    return true;
+  }
+
+  /// Returns true if anything new was appended.
+  bool addBatch(List<VideoItem> batch) {
+    if (batch.isEmpty) return false;
+    final sorted = [...batch]..sort((a, b) => b.score.compareTo(a.score));
+    var changed = false;
+    for (final v in sorted) {
+      if (_add(v)) changed = true;
+    }
+    if (changed) _painted = true;
+    return changed;
+  }
+
+  bool get painted => _painted;
+}
+
 /// Aggregated search.
 ///
 /// - All sources run concurrently (network gate caps sockets), results
@@ -382,7 +431,6 @@ class Search {
   Search._();
   static const ttl = Duration(minutes: 15);
   static const _memEntries = 10;
-  static const _maxResults = 240;
 
   final List<SourceDef> sources = buildSources();
   final LinkedHashMap<String, _Entry> _mem = LinkedHashMap();
@@ -456,26 +504,13 @@ class Search {
     }
 
     // 2) Network: every source at once, gate-limited, progressive.
-    final byUrl = <String, VideoItem>{};
-    List<VideoItem> snapshot() {
-      // Same title+duration from different sources: keep the best score.
-      final byTitle = <String, VideoItem>{};
-      for (final v in byUrl.values.where((v) => v.thumb.trim().isNotEmpty)) {
-        final k = '${v.titleKey}|${v.seconds ~/ 30}';
-        final old = byTitle[k];
-        if (old == null || v.score > old.score) byTitle[k] = v;
-      }
-      final list = byTitle.values.toList()
-        ..sort((a, b) => b.score.compareTo(a.score));
-      return list.length > _maxResults ? list.sublist(0, _maxResults) : list;
-    }
-
-    // All 40 verified sources are queried on every search (network
-    // gate only caps concurrent sockets); none is skipped.
+    // Displayed order is frozen: cached items keep their places and
+    // late arrivals append below only (see StableResults).
+    final stable = StableResults(cached?.items ?? const []);
     var queried = 0;
     final clock = Stopwatch()..start();
     var lastYield = -1000;
-    var changed = false;
+    final pending = <VideoItem>[];
     await for (final list in Stream.fromFutures(
       sources.map((s) {
         queried++;
@@ -483,22 +518,24 @@ class Search {
       }),
     )) {
       if (_stale(channel, gen)) return;
-      for (final v in list) {
-        if (byUrl.putIfAbsent(v.key, () => v) == v) changed = true;
-      }
+      pending.addAll(list);
       final now = clock.elapsedMilliseconds;
-      if (changed && now - lastYield >= 300) {
+      if (pending.isNotEmpty && now - lastYield >= 300) {
         lastYield = now;
-        changed = false;
-        shown = true;
-        yield snapshot();
+        final batch = [...pending];
+        pending.clear();
+        if (stable.addBatch(batch)) {
+          shown = true;
+          yield stable.items;
+        }
       }
-      // No early exit at _maxResults: remaining sources still finish
-      // so every site was truly searched; snapshot caps display.
+      // No early exit: remaining sources still finish so every site
+      // was truly searched; StableResults caps display at 240.
     }
     assert(page > 1 || queried == sources.length);
     if (_stale(channel, gen)) return;
-    final fin = snapshot();
+    stable.addBatch(pending);
+    final fin = stable.items;
     if (fin.isNotEmpty) {
       _remember(key, fin);
       unawaited(DiskCache.write(key, fin));

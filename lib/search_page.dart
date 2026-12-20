@@ -32,6 +32,8 @@ class _SearchPageState extends State<SearchPage> {
   int _maxPage = 1;
   String _query = '';
   final Map<int, List<VideoItem>> _pageCache = {};
+  final Set<int> _donePages = {};
+  final Map<int, double> _scrollAt = {};
   final _scroll = ScrollController();
   StreamSubscription<List<VideoItem>>? _sub;
   Timer? _debounce;
@@ -49,10 +51,24 @@ class _SearchPageState extends State<SearchPage> {
     if (page == 1) Store.instance.addSearch(q);
     if (q != _query) {
       _pageCache.clear();
+      _donePages.clear();
+      _scrollAt.clear();
       _maxPage = 1;
     }
     _query = q;
     _sub?.cancel();
+    // Visited page: return exactly as left, no refetch, no reorder.
+    final hit = _pageCache[page];
+    if (hit != null && _donePages.contains(page)) {
+      setState(() {
+        _loading = false;
+        _searched = true;
+        _page = page;
+        _videos = hit;
+      });
+      _restoreScroll(page);
+      return;
+    }
     setState(() {
       _loading = true;
       _searched = true;
@@ -75,15 +91,25 @@ class _SearchPageState extends State<SearchPage> {
             }
           },
           onDone: () {
+            _donePages.add(page);
             if (mounted) setState(() => _loading = false);
           },
         );
   }
 
+  void _restoreScroll(int page) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scrollAt[page] ?? 0);
+      }
+    });
+  }
+
   void _goPage(int page) {
     if (page == _page || page < 1 || _query.isEmpty) return;
-    _scroll.jumpTo(0);
+    if (_scroll.hasClients) _scrollAt[_page] = _scroll.offset;
     _search(_query, page: page);
+    if (!_donePages.contains(page)) _restoreScroll(page);
   }
 
   void _onChanged(String v) {

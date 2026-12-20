@@ -27,6 +27,8 @@ class _HomePageState extends State<HomePage> {
   int _page = 1;
   int _maxPage = 1;
   final Map<int, List<VideoItem>> _pageCache = {};
+  final Set<int> _donePages = {};
+  final Map<int, double> _scrollAt = {};
   final _scroll = ScrollController();
   StreamSubscription<List<VideoItem>>? _sub;
 
@@ -40,7 +42,21 @@ class _HomePageState extends State<HomePage> {
     _sub?.cancel();
     if (cat != _category) {
       _pageCache.clear();
+      _donePages.clear();
+      _scrollAt.clear();
       _maxPage = 1;
+    }
+    // Visited page: return exactly as left, no refetch, no reorder.
+    final hit = _pageCache[page];
+    if (hit != null && _donePages.contains(page)) {
+      setState(() {
+        _category = cat;
+        _page = page;
+        _loading = false;
+        _videos = hit;
+      });
+      _restoreScroll(page);
+      return;
     }
     setState(() {
       _category = cat;
@@ -66,15 +82,25 @@ class _HomePageState extends State<HomePage> {
             }
           },
           onDone: () {
+            _donePages.add(page);
             if (mounted) setState(() => _loading = false);
           },
         );
   }
 
+  void _restoreScroll(int page) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scrollAt[page] ?? 0);
+      }
+    });
+  }
+
   void _goPage(int page) {
     if (page == _page || page < 1) return;
-    _scroll.jumpTo(0);
+    if (_scroll.hasClients) _scrollAt[_page] = _scroll.offset;
     _load(_category, page: page);
+    if (!_donePages.contains(page)) _restoreScroll(page);
   }
 
   @override
@@ -96,6 +122,9 @@ class _HomePageState extends State<HomePage> {
         CupertinoSliverRefreshControl(
           onRefresh: () async {
             await Search.instance.clearCache();
+            _pageCache.clear();
+            _donePages.clear();
+            _scrollAt.clear();
             _load(_category);
           },
         ),
