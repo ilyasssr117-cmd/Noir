@@ -111,6 +111,7 @@ void formatTests() {
         'https://watchporn.to/video/123/',
         forUrl:
             'https://srv47.zload.cc/remote_control.php?file=x_720.mp4',
+        sessionCookies: true,
       );
       expect(h['Referer'], 'https://watchporn.to/video/123/');
       expect(h['Cookie'], contains('__ddg1_=a'));

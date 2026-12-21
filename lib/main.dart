@@ -50,23 +50,15 @@ class NoirApp extends StatelessWidget {
           builder: (context, child) {
             final brightness = Theme.of(context).brightness;
             N.dark = brightness == Brightness.dark;
-            // Dynamic Type: respected, clamped so layouts never overlap.
-            final mq = MediaQuery.of(context);
+            // Dynamic Type: fully respected (no global cap); layouts
+            // wrap/scale instead of truncating at large text sizes.
             return BrightnessScope(
               brightness: brightness,
               child: AnnotatedRegion<SystemUiOverlayStyle>(
                 value: N.dark
                     ? SystemUiOverlayStyle.light
                     : SystemUiOverlayStyle.dark,
-                child: MediaQuery(
-                  data: mq.copyWith(
-                    textScaler: mq.textScaler.clamp(
-                      minScaleFactor: 0.85,
-                      maxScaleFactor: 1.3,
-                    ),
-                  ),
-                  child: child!,
-                ),
+                child: child!,
               ),
             );
           },

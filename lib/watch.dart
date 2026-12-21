@@ -71,6 +71,7 @@ class _WatchPageState extends State<WatchPage> {
   String? _flash;
   bool? _flashForward;
   int _skipTotal = 0;
+  final _seekAcc = SeekAccumulator();
   Timer? _hide, _flashTimer;
   int _lastProgressSave = 0;
   bool _advanced = false;
@@ -194,6 +195,7 @@ class _WatchPageState extends State<WatchPage> {
                   ? widget.video.url
                   : _candidates[i].referer,
               forUrl: _candidates[i].url,
+              sessionCookies: true,
             ),
             // Format from probe evidence: extension-less playlists /
             // disguised TS need the HLS hint; a progressive mp4
@@ -614,7 +616,7 @@ class _WatchPageState extends State<WatchPage> {
               final width = MediaQuery.sizeOf(context).width;
               final forward = d.localPosition.dx >= width / 2;
               _noteSeek();
-              doubleTapSeek(c, forward: forward);
+              doubleTapSeek(c, forward: forward, accumulator: _seekAcc);
               // Indicator on the tapped half, accumulating; controls
               // are NOT forced visible by a skip.
               setState(() {
@@ -626,6 +628,7 @@ class _WatchPageState extends State<WatchPage> {
               });
               _flashTimer?.cancel();
               _flashTimer = Timer(const Duration(milliseconds: 700), () {
+                _seekAcc.reset();
                 if (mounted) {
                   setState(() {
                     _flash = null;
@@ -668,7 +671,15 @@ class _WatchPageState extends State<WatchPage> {
       controller: c,
       hideCenter: _flashForward != null,
       onSeek: (target) {
+        _seekAcc.reset();
         _noteSeek();
+        if (mounted) {
+          setState(() {
+            _skipTotal = 0;
+            _flash = null;
+            _flashForward = null;
+          });
+        }
         c.seekTo(target);
         _scheduleHide();
       },
@@ -738,6 +749,40 @@ class _WatchPageState extends State<WatchPage> {
     );
   }
 
+  /// Non-interactive state chip. Unavailable/stream-only states are not
+  /// rendered as buttons, so users cannot tap a decorative dead action.
+  Widget _downloadStatus(IconData icon, String label) {
+    return Semantics(
+      label: label,
+      enabled: false,
+      child: Container(
+        height: 54,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: N.fill,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: N.line, width: 0.5),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 19, color: N.sub),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              maxLines: 1,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: N.sub,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _downloadAction(DownloadTask? task, bool downloaded) {
     final dl = Downloads.instance;
     if (downloaded && (task == null || task.done)) {
@@ -749,6 +794,21 @@ class _WatchPageState extends State<WatchPage> {
       );
     }
     if (task == null) {
+      if (_loading) {
+        return _downloadStatus(CupertinoIcons.hourglass, 'Checking');
+      }
+      final downloadable = _candidates.any(
+        (c) =>
+            !c.hls && (c.progressive || c.url.toLowerCase().contains('.mp4')),
+      );
+      if (!downloadable) {
+        if (_candidates.isNotEmpty || _embed != null) {
+          return _downloadStatus(CupertinoIcons.lock_circle, 'Stream only');
+        }
+        // An empty extraction result is not a downloadable target. Do not
+        // expose a Download action that is known to have no candidate.
+        return _downloadStatus(CupertinoIcons.exclamationmark_circle, 'Unavailable');
+      }
       return _action(CupertinoIcons.arrow_down_circle, 'Download', () {
         dl.download(widget.video);
         toast(context, 'Downloading. Find it in Library.');
@@ -765,11 +825,19 @@ class _WatchPageState extends State<WatchPage> {
         'Resume',
         () => dl.resume(task),
       ),
-      DownloadState.failed => _action(
-        CupertinoIcons.arrow_clockwise,
-        'Retry',
-        () => dl.resume(task),
-      ),
+      DownloadState.failed =>
+        (task.error ?? '').contains('streaming-only')
+            ? _downloadStatus(CupertinoIcons.lock_circle, 'Stream only')
+            : (task.error ?? '').contains('No downloadable stream found')
+                ? _downloadStatus(
+                    CupertinoIcons.exclamationmark_circle,
+                    'Unavailable',
+                  )
+                : _action(
+                    CupertinoIcons.arrow_clockwise,
+                    'Retry',
+                    () => dl.resume(task),
+                  ),
       _ => _action(
         CupertinoIcons.arrow_down_circle,
         'Download',

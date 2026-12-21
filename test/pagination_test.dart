@@ -2,10 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noir/sources.dart';
 
 void main() {
-  test('41 sources have verified page template, 4 page-1 only', () {
+  test('43 sources have verified page template, 3 page-1 only', () {
     final withPage = kSources.where((s) => s.pageTemplate != null).length;
-    expect(kSources.length, 45);
-    expect(withPage, 41);
+    expect(kSources.length, 46);
+    expect(withPage, 43);
   });
 
   test('page 1 urls unchanged, page 2 uses verified template', () {
@@ -35,6 +35,9 @@ void main() {
       byHost['www.youjizz.com']!.pageUrlsFor('feet', 3).single,
       'https://www.youjizz.com/search/feet-3.html',
     );
-    expect(byHost['x-tg.tube']!.pageUrlsFor('feet', 2), isEmpty);
+    expect(byHost['x-tg.tube']!.pageUrlsFor('feet', 2).single,
+        'https://x-tg.tube/search/feet/2/');
+    expect(byHost['x-x-x.tube']!.pageUrlsFor('feet', 2).single,
+        'https://x-x-x.tube/search/feet/2/');
   });
 }

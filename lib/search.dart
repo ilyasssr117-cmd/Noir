@@ -124,19 +124,6 @@ abstract final class SearchParser {
     '/search',
     '/sitemap',
   ];
-  static const _stop = {
-    'the',
-    'a',
-    'an',
-    'of',
-    'to',
-    'in',
-    'on',
-    'and',
-    'or',
-    'with',
-    'for',
-  };
 
   static int _score(String title, String url, String query) {
     final t = title.toLowerCase(), q = query.trim().toLowerCase();
@@ -165,9 +152,11 @@ abstract final class SearchParser {
     // Unicode-aware words: an Arabic (or any non-Latin) query must match
     // literally. Splitting on [^a-z0-9] used to yield zero words for such
     // queries and let every random/popular card through.
+    // EVERY query word must match, short words and stop words
+    // included: no word is silently dropped.
     final words = q
         .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
-        .where((w) => w.length > 2 && !_stop.contains(w))
+        .where((w) => w.isNotEmpty)
         .toList();
     var decodedUrl = url.toLowerCase();
     try {
@@ -175,29 +164,98 @@ abstract final class SearchParser {
     } catch (_) {}
     final hay = '${title.toLowerCase()} $decodedUrl';
     if (words.isEmpty) {
-      // Short/symbol-only query: require the literal text, never pass all.
+      // Symbol-only query: require the literal text, never pass all.
       return hay.contains(q);
     }
+    final tokens = hay
+        .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
+        .where((t) => t.isNotEmpty)
+        .toSet();
+    bool wordHit(String w) {
+      if (tokens.contains(w)) return true;
+      // Brand/concatenated tokens: a >=4-char word at a token edge
+      // counts (feet in loveherfeet, foot in footjob), but a word
+      // buried mid-token does not (art must not match party).
+      if (w.length >= 4) {
+        for (final t in tokens) {
+          if (t.startsWith(w) || t.endsWith(w)) return true;
+        }
+      }
+      return false;
+    }
+
     bool hit(String w) =>
-        hay.contains(w) ||
-        (w == 'feet' && hay.contains('foot')) ||
-        (w == 'foot' && hay.contains('feet'));
+        wordHit(w) ||
+        (w == 'feet' && wordHit('foot')) ||
+        (w == 'foot' && wordHit('feet'));
     return words.every(hit);
   }
 
-  /// Cache seed hygiene, applied BEFORE first paint only.
-  ///
-  /// Cached items are re-checked against the current query (a stale or
-  /// polluted cache must not freeze unrelated titles on top now that
-  /// displayed order never changes) and sorted by score descending, so
-  /// exact-phrase items lead from the first frame. Scores are recomputed
-  /// because disk-cache items carry score 0 (not persisted). Ties keep
-  /// their cached order. After first paint nothing reorders: late
-  /// network arrivals still append below (see StableResults).
+  /// Page-overlap protection (GPT merge): drop items already seen on
+  /// earlier pages of the same source/query.
+  static List<VideoItem> onlyNewPageItems(
+    List<VideoItem> previouslySeen,
+    List<VideoItem> current,
+  ) {
+    final urls = previouslySeen.map((v) => v.key).toSet();
+    final titles =
+        previouslySeen.map((v) => '${v.titleKey}|${v.seconds}').toSet();
+    return current.where((v) {
+      final titleIdentity = '${v.titleKey}|${v.seconds}';
+      return !urls.contains(v.key) &&
+          (v.titleKey.isEmpty || !titles.contains(titleIdentity));
+    }).toList();
+  }
+
+  /// Hosts live-verified 2026-12-21 to return a RANDOM fallback list
+  /// for a gibberish query with NO no-result marker anywhere on the
+  /// page (sheeshfans: 20 raw cards, thepornbang: 20 raw cards, both
+  /// status 200, headings echo the gibberish). For these two hosts
+  /// only, a page where nothing is title-relevant is the specific
+  /// no-result detection. Every other source is trusted as-is.
+  static const _randomFallbackHosts = {'sheeshfans.com', 'thepornbang.com'};
+
+  /// Smart search rule (user, 2026-12-21): trust the site's own
+  /// search across ALL sources — it returns content-matching videos
+  /// whose titles may not contain the query words at all (example:
+  /// 'arab mistress' on x-fetish.tube returns "Mistress Sophia
+  /// Sahara", "Young Goddess Club - Arabian Goddess"; the old
+  /// page-level title gate dropped the whole page). Title mismatch
+  /// NEVER drops a card or a page. The ONLY exclusions: an explicit
+  /// no-result-found page, an empty response, and the two evidenced
+  /// random-fallback hosts above. Gibberish evidence 2026-12-21:
+  /// every other source returns 0 cards or a strong no-result
+  /// marker for 'zzxqwvkj', and no strong marker appears on any
+  /// source's real 'feet' page. Thumbnail and >=30s gates always
+  /// apply before this; exact matches still order first via _score.
+  static List<VideoItem> _trustSiteResults(
+    List<VideoItem> items,
+    String query, {
+    bool noResultPage = false,
+    String pageUrl = '',
+  }) {
+    if (noResultPage) return const [];
+    if (items.isEmpty || query.trim().isEmpty) return items;
+    final host = Uri.tryParse(pageUrl)?.host.toLowerCase() ?? '';
+    if (_randomFallbackHosts.any(host.endsWith) &&
+        !items.any((v) => relevant(v.title, v.url, query))) {
+      return const [];
+    }
+    return items;
+  }
+
+  /// Cache seed, applied BEFORE first paint only: displayable items
+  /// are trusted (smart search — no title dropping) and sorted by
+  /// score descending so exact-phrase items lead from the first
+  /// frame. Scores are recomputed because disk-cache items carry
+  /// score 0 (not persisted). Ties keep cached order. After first
+  /// paint nothing reorders: late arrivals append below.
   static List<VideoItem> prepareSeed(List<VideoItem> items, String query) {
+    final displayable = items.where(isDisplayableResult).toList();
+    final trusted = _trustSiteResults(displayable, query).toSet();
     final kept = <(int, VideoItem)>[
       for (var i = 0; i < items.length; i++)
-        if (relevant(items[i].title, items[i].url, query)) (i, items[i]),
+        if (trusted.contains(items[i])) (i, items[i]),
     ];
     kept.sort((a, b) {
       final byScore = _score(
@@ -301,12 +359,28 @@ abstract final class SearchParser {
   }
 
   static List<VideoItem> parse(String body, String pageUrl, String query) {
-    // Some pages carry a hidden "no results found" template string even
-    // when results exist (pornhub/redtube lost every card to it). The
-    // phrase only discards the page when parsing found almost nothing
-    // relevant — gibberish pages still return zero via relevance.
+    // Explicit no-result marker = the page is excluded, however many
+    // fallback cards it carries. Strong markers only: live check
+    // 2026-12-21 found none of them on any source's real 'feet' page,
+    // while gibberish pages that return random cards carry one
+    // (pornone, leakporner, leakslove, thothd, tsthots, viralxxxporn,
+    // pimpbunny). Host-specific signals, same live check:
+    // - leak.xxx / 3movs: KVS 'there is no data in this list' above a
+    //   Top/Most-Viewed fallback (absent on their 'feet' pages; the
+    //   phrase is NOT global — porndd/xxthots show it for an empty
+    //   sort tab on real result pages).
+    // - hornyfap / shareanynudes: gibberish heading is 'Top Videos
+    //   Today' with no 'Videos for:' heading (real pages have it).
     final low = body.toLowerCase();
-    final noResult = _noResult.any(low.contains);
+    final host = Uri.tryParse(pageUrl)?.host.toLowerCase() ?? '';
+    final noResult =
+        _noResult.any(low.contains) ||
+        ((host.endsWith('leak.xxx') || host.endsWith('3movs.com')) &&
+            low.contains('there is no data in this list')) ||
+        ((host.endsWith('hornyfap.tv') ||
+                host.endsWith('shareanynudes.com')) &&
+            low.contains('top videos today') &&
+            !low.contains('videos for:'));
     if (body.trimLeft().startsWith('{')) {
       return _parseJson(body, pageUrl, query);
     }
@@ -323,10 +397,19 @@ abstract final class SearchParser {
           href.startsWith('javascript')) {
         continue;
       }
-      final img = a.querySelector('img');
-      if (img == null) continue;
-      final thumb = _thumb(img, pageUrl);
-      if (thumb.isEmpty) continue; // no thumbnail -> not a video card
+      // Scan every img in the anchor: pornone/thepornbang put an SVG
+      // icon (hd.svg / spinner f3.svg) before the real thumbnail, so
+      // first-img-only dropped every card (live-verified 2026-12-21).
+      Element? img;
+      var thumb = '';
+      for (final candidate in a.querySelectorAll('img')) {
+        thumb = _thumb(candidate, pageUrl);
+        if (thumb.isNotEmpty) {
+          img = candidate;
+          break;
+        }
+      }
+      if (img == null || thumb.isEmpty) continue; // no thumbnail
       final seconds = _cardDuration(a);
       if (seconds < 30) continue; // no minutes -> drop
       var title = _cardTitle(a, img);
@@ -339,7 +422,7 @@ abstract final class SearchParser {
       } catch (_) {
         continue;
       }
-      if (_junk(title, url) || !relevant(title, url, query)) continue;
+      if (_junk(title, url)) continue;
       final item = VideoItem(
         title: title,
         url: url,
@@ -351,8 +434,8 @@ abstract final class SearchParser {
       if (seen.add(item.key)) out.add(item);
       if (out.length >= 40) break;
     }
-    if (noResult && out.length < 3) return const [];
-    return out;
+    return _trustSiteResults(out, query,
+        noResultPage: noResult, pageUrl: pageUrl);
   }
 
   /// allpornstream: cards live in the Next.js RSC payload as escaped
@@ -389,7 +472,7 @@ abstract final class SearchParser {
           (int.tryParse(m.group(5) ?? '') ?? 0) * 60 +
           (int.tryParse(m.group(6) ?? '') ?? 0);
       if (title.isEmpty || thumb.isEmpty || seconds < 30) continue;
-      if (_junk(title, url) || !relevant(title, url, query)) continue;
+      if (_junk(title, url)) continue;
       final item = VideoItem(
         title: title,
         url: url,
@@ -401,7 +484,9 @@ abstract final class SearchParser {
       if (seen.add(item.key)) out.add(item);
       if (out.length >= 40) break;
     }
-    return out;
+    return _trustSiteResults(out, query,
+        noResultPage: _noResult.any(body.toLowerCase().contains),
+        pageUrl: pageUrl);
   }
 
   static List<VideoItem> _parseJson(String body, String pageUrl, String query) {
@@ -425,7 +510,7 @@ abstract final class SearchParser {
             seconds < 30) {
           continue;
         }
-        if (_junk(title, url) || !relevant(title, url, query)) continue;
+        if (_junk(title, url)) continue;
         out.add(
           VideoItem(
             title: title,
@@ -437,7 +522,7 @@ abstract final class SearchParser {
           ),
         );
       }
-      return out;
+      return _trustSiteResults(out, query, pageUrl: pageUrl);
     } catch (_) {
       return const [];
     }
@@ -537,7 +622,7 @@ class StableResults {
   }
 
   bool _add(VideoItem v) {
-    if (v.thumb.trim().isEmpty) return false;
+    if (!isDisplayableResult(v)) return false;
     if (_keys.contains(v.key)) return false;
     // Same video from another source (100% title match, or title +
     // exact duration): the position never changes, but a strictly
@@ -661,8 +746,23 @@ class Search {
 
   final List<SourceDef> sources = buildSources();
   final LinkedHashMap<String, _Entry> _mem = LinkedHashMap();
+  // Per-source cumulative identities (GPT merge): page N rejects results
+  // already returned by any earlier page from that source.
+  final LinkedHashMap<String, List<VideoItem>> _sourcePageCumulative =
+      LinkedHashMap();
   final Map<String, int> _gens = {};
   bool _stale(String ch, int gen) => _gens[ch] != gen;
+
+  String _sourcePageKey(String query, String host, int page) =>
+      '${query.trim().toLowerCase()}|$host|$page';
+
+  void _rememberSourcePage(String key, List<VideoItem> cumulative) {
+    _sourcePageCumulative.remove(key);
+    _sourcePageCumulative[key] = List.unmodifiable(cumulative);
+    while (_sourcePageCumulative.length > 450) {
+      _sourcePageCumulative.remove(_sourcePageCumulative.keys.first);
+    }
+  }
 
   Future<List<VideoItem>> _fetch(
     SourceDef s,
@@ -684,7 +784,8 @@ class Search {
       List<VideoItem> items;
       try {
         items = await _parseAsync(r.body, url, query);
-      } catch (_) {
+      } catch (e) {
+        Diag.note('search.parse', e, status: r.statusCode);
         continue;
       }
       if (items.isNotEmpty) {
@@ -693,6 +794,24 @@ class Search {
           items = await ApsMirrorFilter.filter(items);
           if (_stale(ch, gen)) return const [];
         }
+        final pageKey = _sourcePageKey(query, s.host, page);
+        if (page > 1) {
+          final previous =
+              _sourcePageCumulative[_sourcePageKey(query, s.host, page - 1)];
+          if (previous != null && previous.isNotEmpty) {
+            final novel = SearchParser.onlyNewPageItems(previous, items);
+            if (novel.isEmpty) {
+              Diag.note(
+                'search.paginationDuplicate.${s.host}',
+                StateError('page returned no new items'),
+              );
+              return const [];
+            }
+            _rememberSourcePage(pageKey, [...previous, ...novel]);
+            return novel;
+          }
+        }
+        _rememberSourcePage(pageKey, items);
         return items;
       }
       if (s.primary) break;
@@ -708,10 +827,15 @@ class Search {
     }
   }
 
+  /// [onHasNext] receives per-source pagination truth once every
+  /// source answered: true only if at least one source that HAS a
+  /// verified page template returned results on this page. The UI
+  /// must not infer a next page from an aggregate result count.
   Stream<List<VideoItem>> stream(
     String query, {
     String channel = 'search',
     int page = 1,
+    void Function(bool hasNext)? onHasNext,
   }) async* {
     final gen = _gens[channel] = (_gens[channel] ?? 0) + 1;
     final key = '${query.trim().toLowerCase()}#$page';
@@ -760,13 +884,17 @@ class Search {
     final clock = Stopwatch()..start();
     var lastYield = -1000;
     final pending = <VideoItem>[];
-    await for (final list in Stream.fromFutures(
-      sources.map((s) {
+    var anySourceHasNext = false;
+    await for (final (source, list) in Stream.fromFutures(
+      sources.map((s) async {
         queried++;
-        return _fetch(s, query, channel, gen, page: page);
+        return (s, await _fetch(s, query, channel, gen, page: page));
       }),
     )) {
       if (_stale(channel, gen)) return;
+      if (source.pageTemplate != null && list.isNotEmpty) {
+        anySourceHasNext = true;
+      }
       pending.addAll(list);
       final now = clock.elapsedMilliseconds;
       if (pending.isNotEmpty && now - lastYield >= 300) {
@@ -783,6 +911,7 @@ class Search {
     }
     assert(page > 1 || queried == sources.length);
     if (_stale(channel, gen)) return;
+    onHasNext?.call(anySourceHasNext);
     stable.addBatch(pending);
     final fin = stable.items;
     if (fin.isNotEmpty) {

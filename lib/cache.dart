@@ -118,7 +118,7 @@ abstract final class DiskCache {
       if (j['k'] != key) return null; // hash collision guard
       final items = (j['items'] as List)
           .map((e) => VideoItem.fromJson(Map<String, dynamic>.from(e as Map)))
-          .where((v) => v.url.isNotEmpty && v.thumb.isNotEmpty)
+          .where(isDisplayableResult)
           .toList();
       if (items.isEmpty) return null;
       return (

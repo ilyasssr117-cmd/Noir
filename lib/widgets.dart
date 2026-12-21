@@ -701,11 +701,11 @@ class PageBar extends StatelessWidget {
     }) {
       return CupertinoButton(
         padding: EdgeInsets.zero,
-        minimumSize: const Size(40, 40),
+        minimumSize: const Size(44, 44),
         onPressed: enabled ? () => onPage(target) : null,
         child: Container(
-          width: 36,
-          height: 36,
+          width: 40,
+          height: 40,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: selected ? N.redDark : N.surface,

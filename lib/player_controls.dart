@@ -205,13 +205,70 @@ class SeekFlash extends StatelessWidget {
   }
 }
 
+/// Pending seek target for rapid double-taps. Controller position
+/// updates asynchronously, so calculating each tap from
+/// c.value.position can send three seeks to nearly the same place
+/// while the indicator claims +30s. Each tap instead advances from
+/// the last REQUESTED target; the chain expires with the indicator
+/// window, and a scrub/direction change rebases honestly.
+class SeekAccumulator {
+  Duration? _pending;
+  DateTime? _at;
+  bool? _forward;
+  static const window = Duration(milliseconds: 700);
+
+  void reset() {
+    _pending = null;
+    _at = null;
+    _forward = null;
+  }
+
+  /// Next seek destination for one tap, clamped to [0, duration].
+  Duration next({
+    required Duration position,
+    required Duration duration,
+    required bool forward,
+    DateTime? now,
+  }) {
+    final t = now ?? DateTime.now();
+    final chained =
+        _pending != null &&
+        _at != null &&
+        _forward == forward &&
+        t.difference(_at!) <= window;
+    // A direction change starts a fresh ±10s operation from the actual
+    // controller position. It must not undo the previous pending skip.
+    final base = chained ? _pending! : position;
+    var target = base + Duration(seconds: forward ? 10 : -10);
+    if (target < Duration.zero) target = Duration.zero;
+    if (duration > Duration.zero && target > duration) target = duration;
+    _pending = target;
+    _at = t;
+    _forward = forward;
+    return target;
+  }
+}
+
 /// Double-tap seek shared by inline and fullscreen: left half -10s,
 /// right half +10s, clamped, with haptic. Returns the flash label.
-String doubleTapSeek(VideoPlayerController c, {required bool forward}) {
-  final sec = forward ? 10 : -10;
-  final pos = c.value.position + Duration(seconds: sec);
-  final dur = c.value.duration;
-  c.seekTo(pos < Duration.zero ? Duration.zero : (pos > dur ? dur : pos));
+String doubleTapSeek(
+  VideoPlayerController c, {
+  required bool forward,
+  SeekAccumulator? accumulator,
+}) {
+  final target =
+      accumulator?.next(
+        position: c.value.position,
+        duration: c.value.duration,
+        forward: forward,
+      ) ??
+      () {
+        final pos =
+            c.value.position + Duration(seconds: forward ? 10 : -10);
+        final dur = c.value.duration;
+        return pos < Duration.zero ? Duration.zero : (pos > dur ? dur : pos);
+      }();
+  c.seekTo(target);
   if (Store.instance.haptics) HapticFeedback.selectionClick();
   return forward ? '+10s' : '-10s';
 }

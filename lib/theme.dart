@@ -289,40 +289,39 @@ class _NavHeader extends SliverPersistentHeaderDelegate {
     final t = (shrinkOffset / (maxExtent - minExtent)).clamp(0.0, 1.0);
     final bg = grouped ? N.groupBg : N.bg;
     final opaque = Glass.isOpaque(context);
-    return ClipRect(
-      child: BackdropFilter(
-        filter: Glass.filter(18, dark: N.dark),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: bg.withValues(alpha: opaque ? 1 : 0.72 + 0.2 * t),
-            border: Border(
-              bottom: BorderSide(
-                color: N.line.withValues(alpha: t),
-                width: 0.5,
-              ),
-            ),
-          ),
-          child: SafeArea(
-            bottom: false,
-            child: Padding(
-              padding:
-                  EdgeInsets.fromLTRB(context.margin, 0, context.margin, 8),
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 22 - 3 * t,
-                    height: 1.1,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.4,
-                    color: N.text,
-                  ),
-                ),
+    final box = DecoratedBox(
+      decoration: BoxDecoration(
+        color: bg.withValues(alpha: opaque ? 1 : 0.72 + 0.2 * t),
+        border: Border(
+          bottom: BorderSide(color: N.line.withValues(alpha: t), width: 0.5),
+        ),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(context.margin, 0, context.margin, 8),
+          child: Align(
+            alignment: Alignment.bottomLeft,
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 22 - 3 * t,
+                height: 1.1,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.4,
+                color: N.text,
               ),
             ),
           ),
         ),
+      ),
+    );
+    // Opaque mode (Reduce Transparency / glass off): no blur cost.
+    if (opaque) return ClipRect(child: box);
+    return ClipRect(
+      child: BackdropFilter(
+        filter: Glass.filter(18, dark: N.dark),
+        child: box,
       ),
     );
   }

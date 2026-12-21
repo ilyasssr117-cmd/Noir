@@ -39,6 +39,41 @@ void main() {
     ]);
   });
 
+  test('prepareSeed trusts site cache, exact phrase leads first paint', () {
+    // Disk-cache items carry score 0; order here is the polluted cached
+    // order from the recording (unrelated titles on top).
+    final cached = [
+      v('A girl with a luxurious body', 0),
+      v('Diva with a luxurious body', 0),
+      v('Nisrin meets the diva', 0),
+      v('Diva Nisrin special', 0),
+    ];
+    final seed = SearchParser.prepareSeed(cached, 'diva nisrin');
+    // Smart search: title mismatch alone never drops; exact phrase
+    // still leads, unrelated cached titles sink below.
+    expect(seed.map((e) => e.title).toList(), [
+      'Diva Nisrin special',
+      'Nisrin meets the diva',
+      'Diva with a luxurious body',
+      'A girl with a luxurious body',
+    ]);
+    // After that first paint, append-only still holds.
+    final r = StableResults(seed);
+    r.addBatch([v('late diva nisrin exact', 1000)]);
+    expect(r.items.map((e) => e.title).toList(), [
+      'Diva Nisrin special',
+      'Nisrin meets the diva',
+      'Diva with a luxurious body',
+      'A girl with a luxurious body',
+      'late diva nisrin exact',
+    ]);
+  });
+
+  test('prepareSeed trusts cache, no title dropping (smart search)', () {
+    final cached = [v('Intern first exam', 0), v('Meeting her mom', 0)];
+    expect(SearchParser.prepareSeed(cached, 'diva nisrin').length, 2);
+  });
+
   test('duplicate title+duration never replaces displayed item', () {
     final r = StableResults();
     r.addBatch([v('same title', 100)]);

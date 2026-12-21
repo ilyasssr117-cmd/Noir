@@ -2,8 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noir/sources.dart';
 
 void main() {
-  test('45 sources, 8 solved restored, 5 added, 5 removed stay out', () {
-    expect(kSources.length, 45);
+  test('46 sources, 8 solved restored, 5 added, 5 removed stay out', () {
+    expect(kSources.length, 46);
     final hosts = kSources.map((s) => s.host).toSet();
     for (final h in [
       'www.eporner.com',

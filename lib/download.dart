@@ -142,9 +142,15 @@ class DownloadEngine extends ChangeNotifier {
     required DownloadDirectoryProvider directory,
     required DownloadUrlResolver resolve,
     http.Client Function()? clientFactory,
+    this.headerTimeout = const Duration(seconds: 20),
+    this.idleTimeout = const Duration(seconds: 30),
   })  : _directory = directory,
         _resolve = resolve,
         _clientFactory = clientFactory ?? http.Client.new;
+
+  /// Response-header and body-inactivity limits (injectable for tests).
+  final Duration headerTimeout;
+  final Duration idleTimeout;
 
   final DownloadDirectoryProvider _directory;
   final DownloadUrlResolver _resolve;
@@ -152,6 +158,11 @@ class DownloadEngine extends ChangeNotifier {
 
   final List<DownloadTask> tasks = [];
   final Map<String, _Run> _runs = {};
+
+  /// In-flight .part cleanup per video key. A new download for the
+  /// same video waits for it, so an old cancel can never delete the
+  /// partial file a newer attempt just started writing.
+  final Map<String, Future<void>> _cleanup = {};
   final Set<String> _deleting = {};
   final Map<String, Future<int?>> _sizeFutures = {};
   final Map<String, int?> _sizeValues = {};
@@ -256,6 +267,10 @@ class DownloadEngine extends ChangeNotifier {
   /// of starting a second one. The returned future completes when the
   /// attempt ends (done, paused, failed or cancelled); it never throws.
   Future<void> download(VideoItem video) {
+    final cleanup = _cleanup[video.key];
+    if (cleanup != null) {
+      return cleanup.then((_) => download(video));
+    }
     final existing = taskFor(video);
     if (existing != null) {
       switch (existing.state) {
@@ -324,14 +339,25 @@ class DownloadEngine extends ChangeNotifier {
         await run.future;
       case DownloadState.paused:
       case DownloadState.failed:
-        // Claim the task synchronously so a racing resume/cancel sees
-        // the terminal state, then delete the partial file.
+        // Claim synchronously (racing resume/cancel sees cancelled),
+        // but the task stays listed and _cleanup gates any restart
+        // until the .part deletion has actually finished.
         task.state = DownloadState.cancelled;
-        tasks.remove(task);
+        final cleanup = () async {
+          try {
+            final part = await _partFile(task.video);
+            if (await part.exists()) await part.delete();
+          } catch (_) {}
+        }();
+        _cleanup[task.video.key] = cleanup;
         try {
-          final part = await _partFile(task.video);
-          if (await part.exists()) await part.delete();
-        } catch (_) {}
+          await cleanup;
+        } finally {
+          if (identical(_cleanup[task.video.key], cleanup)) {
+            _cleanup.remove(task.video.key);
+          }
+        }
+        tasks.remove(task);
         task.receivedBytes = 0;
         taskUpdated(task);
         _notify();
@@ -433,7 +459,9 @@ class DownloadEngine extends ChangeNotifier {
         final req = http.Request('GET', Uri.parse(target.url));
         req.headers.addAll(target.headers);
         if (partSize > 0) req.headers['Range'] = 'bytes=$partSize-';
-        final resp = await client.send(req);
+        final resp = await client
+            .send(req)
+            .timeout(headerTimeout);
         if (run.stopRequested) {
           await _discard(resp);
           throw const _Stopped();
@@ -544,11 +572,21 @@ class DownloadEngine extends ChangeNotifier {
       await closeSink();
       if (run.stopKind == _StopKind.cancel) {
         task.state = DownloadState.cancelled;
-        tasks.remove(task);
+        final cleanup = () async {
+          try {
+            final part = await _partFile(video);
+            if (await part.exists()) await part.delete();
+          } catch (_) {}
+        }();
+        _cleanup[video.key] = cleanup;
         try {
-          final part = await _partFile(video);
-          if (await part.exists()) await part.delete();
-        } catch (_) {}
+          await cleanup;
+        } finally {
+          if (identical(_cleanup[video.key], cleanup)) {
+            _cleanup.remove(video.key);
+          }
+        }
+        tasks.remove(task);
         task.receivedBytes = 0;
         task.stopping = false;
         taskUpdated(task);
@@ -563,11 +601,21 @@ class DownloadEngine extends ChangeNotifier {
         // The stop aborted the request/stream; that is not a failure.
         if (run.stopKind == _StopKind.cancel) {
           task.state = DownloadState.cancelled;
-          tasks.remove(task);
+          final cleanup = () async {
+            try {
+              final part = await _partFile(video);
+              if (await part.exists()) await part.delete();
+            } catch (_) {}
+          }();
+          _cleanup[video.key] = cleanup;
           try {
-            final part = await _partFile(video);
-            if (await part.exists()) await part.delete();
-          } catch (_) {}
+            await cleanup;
+          } finally {
+            if (identical(_cleanup[video.key], cleanup)) {
+              _cleanup.remove(video.key);
+            }
+          }
+          tasks.remove(task);
           task.receivedBytes = 0;
           task.stopping = false;
           taskUpdated(task);
@@ -602,9 +650,24 @@ class DownloadEngine extends ChangeNotifier {
   ) {
     final done = Completer<void>();
     run.pumpDone = done;
+    // Idle timeout: a server that accepts then goes silent must not
+    // pin the task in Downloading forever. On timeout the attempt
+    // fails with the .part kept, so Retry resumes.
+    Timer? idle;
+    void armIdle() {
+      idle?.cancel();
+      idle = Timer(idleTimeout, () {
+        if (!done.isCompleted) {
+          done.completeError(TimeoutException('Download stalled', idleTimeout));
+        }
+      });
+    }
+
+    armIdle();
     run.subscription = stream.listen(
       (chunk) {
         if (done.isCompleted) return;
+        armIdle();
         sink.add(chunk);
         onChunk(chunk.length);
       },
@@ -617,6 +680,7 @@ class DownloadEngine extends ChangeNotifier {
       cancelOnError: true,
     );
     return done.future.whenComplete(() {
+      idle?.cancel();
       run.subscription = null;
       run.pumpDone = null;
     });
@@ -712,7 +776,9 @@ class Downloads extends DownloadEngine {
     // Progressive mp4 only: downloading an HLS playlist would save a
     // text file, not the video. HLS-only sources fail honestly.
     final cand = res.candidates
-        .where((c) => !c.hls && c.url.toLowerCase().contains('.mp4'))
+        .where((c) =>
+            !c.hls &&
+            (c.progressive || c.url.toLowerCase().contains('.mp4')))
         .firstOrNull;
     if (cand == null) {
       throw StateError(
@@ -724,7 +790,7 @@ class Downloads extends DownloadEngine {
     return DownloadTarget(
       cand.url,
       headers(cand.referer.isEmpty ? video.url : cand.referer,
-          forUrl: cand.url),
+          forUrl: cand.url, sessionCookies: true),
     );
   }
 

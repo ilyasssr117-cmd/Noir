@@ -251,8 +251,10 @@ const List<SourceDef> kSources = [
   ), // verified: 5 cards
   SourceDef(
     'x-tg.tube',
-    ['https://x-tg.tube/search/?q={q}'],
-  ), // verified: 38 cards; page1 only: /search/2/?q= returns byte-identical page 1 (active=1), server bug verified
+    ['https://x-tg.tube/search/{slug}/'],
+    pageTemplate: 'https://x-tg.tube/search/{slug}/{page}/',
+  ), // VXTUBE route, live 2026-12-21: 40 cards p1/p2/p3, 0 overlap;
+  // old /search/?q= pagination returned byte-identical page 1
   SourceDef(
     'xxbrits.com',
     ['https://www.xxbrits.com/search/?q={q}'],
@@ -342,6 +344,14 @@ const List<SourceDef> kSources = [
     pageTemplate: 'https://feettube.net/tag/{slug}/page/{page}/',
   ), // tag/studio listings carry time_dur (search template does not);
   // 64 cards/page, xtremestream HLS + AES-segment playback
+  // Added 2026-12-21 from VXTUBE (its "straight" source):
+  SourceDef(
+    'x-x-x.tube',
+    ['https://x-x-x.tube/search/{slug}/'],
+    primary: true,
+    pageTemplate: 'https://x-x-x.tube/search/{slug}/{page}/',
+  ), // live: 36 cards p1/p2/p3 0 overlap, gibberish 0, KVS get_file
+  // probe 206 video/mp4 after root+page cookie warmup (VXTUBE method)
 ];
 
 List<SourceDef> buildSources() => List.of(kSources);

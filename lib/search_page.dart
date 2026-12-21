@@ -81,7 +81,15 @@ class _SearchPageState extends State<SearchPage> {
       _videos = _pageCache[page] ?? [];
     });
     _sub = Search.instance
-        .stream(q, page: page)
+        .stream(
+          q,
+          page: page,
+          onHasNext: (hasNext) {
+            if (mounted && hasNext && _maxPage < page + 1) {
+              setState(() => _maxPage = page + 1);
+            }
+          },
+        )
         .listen(
           (list) {
             if (mounted) {
@@ -89,9 +97,6 @@ class _SearchPageState extends State<SearchPage> {
                 _videos = list;
                 _loading = false;
                 _pageCache[page] = list;
-                if (list.length >= 20 && _maxPage < page + 1) {
-                  _maxPage = page + 1;
-                }
               });
             }
           },
@@ -129,6 +134,16 @@ class _SearchPageState extends State<SearchPage> {
       return;
     }
     if (v.trim().length >= _minLength) {
+      // Old results belong to the old query: clear them NOW, not
+      // after the debounce, so a stale card can never be tapped
+      // under the new query text.
+      if (_searched && v.trim() != _query) {
+        _sub?.cancel();
+        setState(() {
+          _loading = true;
+          _videos = [];
+        });
+      }
       _debounce = Timer(const Duration(milliseconds: 700), () => _search(v));
     } else if (_searched) {
       // Back under the minimum: old results must not linger under a

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 import 'dart:convert';
@@ -113,11 +114,11 @@ StreamFormat detectStreamFormat(
 Future<List<StreamCandidate>> _extractAsync(String html, String pageUrl) =>
     Isolate.run(() => Streams.extract(html, pageUrl));
 
-/// Per-source extraction profiles, verified 2026-12-19 on >=2 real
-/// videos per source (search cards + watch page + stream probe
-/// 200/206 video). Each site uses ITS OWN mechanism first; generic
-/// mining is only the fallback before embed. Sources whose search or
-/// playback could not be verified were removed from sources.dart.
+/// Per-source extraction profiles. Live verification 2026-12-21
+/// (noir-live-verification.txt): 31 working, 7 broken (fixed same
+/// day, see fix7), 7 cannot-verify-from-VM (IP-bound/timeout);
+/// iOS playback is device-pending for all. Each site uses its own
+/// mechanism first; generic mining is only the fallback.
 ///  - kvs: flashvars video_alt_url / get_file (session cookie required)
 ///  - mediaDefinitions: videoUrl is a JSON endpoint listing qualities
 ///  - setVideoUrl: player setter calls
@@ -138,7 +139,6 @@ const Map<String, String> kSourceProfiles = {
   'pimpbunny.com': 'rawHls',
   'porn4fans.com': 'kvs',
   'porndd.com': 'kvs',
-  'porntn.com': 'kvs',
   'shareanynudes.com': 'kvs',
   'sheeshfans.com': 'kvs',
   'thothd.com': 'kvs',
@@ -156,7 +156,12 @@ const Map<String, String> kSourceProfiles = {
   'thotslife.com': 'contentUrl',
   'www.tnaflix.com': 'fileSrc',
   'thotflix.com': 'fileSrc',
-  'xxbrits.com': 'rawHls',
+  // xxbrits is KVS flashvars; rawHls picked sponsored live-cam
+  // playlists and discarded the real get_file (live 2026-12-21).
+  'xxbrits.com': 'kvs',
+  // porntn: hosted KVS pages + no-player doorway pages linking to
+  // porndd.com (live 2026-12-21, 10/14 hosted, 4/14 doorway).
+  'porntn.com': 'porntnDoorway',
   // Re-added 2026-12-19, each solved + verified per-site (notes):
   'www.eporner.com': 'epornerXhr', // page hash -> derived -> /xhr/video
   'fullporner.com': 'fullpornerPlayer', // /player/{rawId}/{bitmask}
@@ -164,7 +169,7 @@ const Map<String, String> kSourceProfiles = {
   'www.youjizz.com': 'dataEncodings', // signed mp4/HLS in page
   'hornyleak.tv': 'hdplayerChain', // embed -> hdplayer -> HLS master
   'influencersgonewild.com': 'fluidMp4', // direct mp4, CDN host rewrite
-  'leakporner.com': 'kauVidara', // kau API -> vidara API -> HLS
+  'leakporner.com': 'kauEmbed', // kau API -> host dispatch (luluvids)
   'leakslove.com': 'lplaygoPacked', // PLAYER 02 packed JW config
   // Added 2026-12-20 (see PORNONE/FPO/ALLPORNSTREAM/FEETTUBE notes):
   'pornone.com': 'pornoneVid2', // vid2 signed mp4 matching video id
@@ -172,15 +177,55 @@ const Map<String, String> kSourceProfiles = {
   'www.thepornbang.com': 'kvsFlashvars', // flashvars get_stream only
   'allpornstream.com': 'apsMirrors', // RSC embed_url mirrors
   'feettube.net': 'xtremestream', // xs1 HLS or proto_api AES segments
+  'x-x-x.tube': 'kvs', // VXTUBE straight source, root-cookie warmup
 };
+
+/// Profiles with a dedicated per-site extractor in _resolveSite.
+/// A dedicated failure must NOT silently degrade into generic
+/// mining: it returns no candidates (embed only) and is logged.
+const Set<String> kDedicatedProfiles = {
+  'epornerXhr',
+  'fullpornerPlayer',
+  'thotplayAes',
+  'dataEncodings',
+  'hdplayerChain',
+  'fluidMp4',
+  'kauEmbed',
+  'porntnDoorway',
+  'lplaygoPacked',
+  'pornoneVid2',
+  'kvsFlashvars',
+  'apsMirrors',
+  'xtremestream',
+};
+
+/// The extraction profile that actually drives dispatch for [host]
+/// (www/enmob/tv subdomain variants of a registered host included).
+String? profileForHost(String host) {
+  final h = host.toLowerCase();
+  final exact = kSourceProfiles[h];
+  if (exact != null) return exact;
+  for (final e in kSourceProfiles.entries) {
+    final core = e.key.replaceFirst(RegExp(r'^(www|enwww|enmob|tv)\.'), '');
+    if (h == core || h.endsWith('.$core')) return e.value;
+  }
+  return null;
+}
 
 abstract final class Streams {
   static final LinkedHashMap<String, ({Resolved r, DateTime at})> _cache =
       LinkedHashMap();
 
+  static final Map<String, int> _gens = {};
+
   /// Forget a resolved page (stream links can expire or fail).
+  /// Also bumps the page generation: an in-flight resolve from
+  /// before invalidation is neither joined by new callers nor
+  /// allowed to repopulate the cache when it lands.
   static void invalidate(String pageUrl) {
+    _gens[pageUrl] = (_gens[pageUrl] ?? 0) + 1;
     _cache.remove(pageUrl);
+    _flight.remove(pageUrl);
     clearProbeCache();
   }
 
@@ -306,6 +351,14 @@ abstract final class Streams {
       }
       if (!s.startsWith('http') || _isAd(s)) return;
       final l = s.toLowerCase();
+      // Image candidates are never streams: contentUrl/og fields on
+      // thotslife/gotanynudes carry the poster jpg at trusted rank,
+      // which then filtered out the real mp4 (live 2026-12-21).
+      if (RegExp(
+        r'\.(jpg|jpeg|png|gif|webp|svg)(\?|$)',
+      ).hasMatch(l.split('#').first)) {
+        return;
+      }
       // Trusted player fields (rank <= 1) may carry extension-less
       // token URLs (mediaDefinitions); generic mining must show an
       // extension. Probing still validates content-type either way.
@@ -441,20 +494,31 @@ abstract final class Streams {
   static final Map<String, Future<Resolved>> _flight = {};
 
   static Future<Resolved> resolve(String pageUrl, {int expectedSeconds = 0}) {
-    // One in-flight resolve per page: rebuilds/double-taps share it
-    // instead of re-fetching the watch page and re-probing streams.
-    return _flight.putIfAbsent(pageUrl, () async {
+    // One in-flight resolve per page AND generation: rebuilds share
+    // it, but a post-invalidate caller never joins a stale flight.
+    final existing = _flight[pageUrl];
+    if (existing != null) return existing;
+    final gen = _gens[pageUrl] ?? 0;
+    late final Future<Resolved> flight;
+    flight = () async {
       try {
-        return await _resolveCached(pageUrl, expectedSeconds: expectedSeconds);
+        return await _resolveCached(
+          pageUrl,
+          expectedSeconds: expectedSeconds,
+          gen: gen,
+        );
       } finally {
-        _flight.remove(pageUrl);
+        if (identical(_flight[pageUrl], flight)) _flight.remove(pageUrl);
       }
-    });
+    }();
+    _flight[pageUrl] = flight;
+    return flight;
   }
 
   static Future<Resolved> _resolveCached(
     String pageUrl, {
     int expectedSeconds = 0,
+    int gen = 0,
   }) async {
     final hit = _cache[pageUrl];
     if (hit != null && DateTime.now().difference(hit.at) < hit.r.ttl) {
@@ -463,7 +527,7 @@ abstract final class Streams {
       return hit.r;
     }
     final res = await _resolve(pageUrl, expectedSeconds: expectedSeconds);
-    if (res.candidates.isNotEmpty) {
+    if (res.candidates.isNotEmpty && gen == (_gens[pageUrl] ?? 0)) {
       _cache[pageUrl] = (r: res, at: DateTime.now());
       while (_cache.length > 20) {
         _cache.remove(_cache.keys.first);
@@ -493,7 +557,30 @@ abstract final class Streams {
       final same = pool.where((c) => seen.add(c.label)).toList();
       return Resolved(same, embed, ttl: site.ttl);
     }
+    final profile = profileForHost(
+      Uri.tryParse(pageUrl)?.host.toLowerCase() ?? '',
+    );
+    if (profile != null && kDedicatedProfiles.contains(profile)) {
+      // Dedicated extractor produced nothing: do not guess with
+      // generic mining (signed/token URLs would be wrong anyway).
+      Diag.note('streams.dedicatedEmpty.$profile', StateError('no stream'));
+      return Resolved(const [], embed);
+    }
     var candidates = <StreamCandidate>[];
+    // VXTUBE method for the KVS tube family (x-fetish/x-tg/x-x-x):
+    // visit the site root FIRST so kt_acctoken is set, then the
+    // video page sets kt_qparams; without that order get_file
+    // 403s even with cookies (live-verified 2026-12-21: root+page
+    // -> probe 206 video/mp4 on all three). Playback/download/
+    // probe already send sessionCookies + Origin (net.headers).
+    final pageHost = Uri.tryParse(pageUrl)?.host.toLowerCase() ?? '';
+    if (pageHost == 'x-fetish.tube' ||
+        pageHost == 'x-tg.tube' ||
+        pageHost == 'x-x-x.tube') {
+      final origin = Uri.parse(pageUrl).origin;
+      await get('$origin/',
+          referer: '$origin/', timeout: const Duration(seconds: 8));
+    }
     final r = await get(
       pageUrl,
       referer: pageUrl,
@@ -509,6 +596,27 @@ abstract final class Streams {
       if (er != null) candidates = await _extractAsync(er.body, embed);
     }
     candidates = await _expandJsonEndpoints(candidates, pageUrl);
+    // Shared-profile dispatch: prefer candidates from the profile's
+    // own verified field; only if none exist keep the wider pool
+    // (logged), so a field rename is visible in diagnostics.
+    if (profile != null && candidates.isNotEmpty) {
+      bool fromProfile(StreamCandidate c) => switch (profile) {
+        'setVideoUrl' => c.rank == 0,
+        'kvs' || 'mediaDefinitions' || 'contentUrl' => c.rank <= 1,
+        'fileSrc' => c.rank <= 2,
+        'rawHls' => c.hls,
+        _ => true,
+      };
+      final own = candidates.where(fromProfile).toList();
+      if (own.isNotEmpty) {
+        candidates = own;
+      } else {
+        Diag.note(
+          'streams.profileFieldMissing.$profile',
+          StateError('verified field absent'),
+        );
+      }
+    }
     if (candidates.isEmpty) return Resolved(const [], embed);
 
     // Probe in batches; keep validated ones. Poster/preview candidates
@@ -586,29 +694,28 @@ abstract final class Streams {
 
   static Future<Resolved?> _resolveSite(String pageUrl) async {
     final host = Uri.tryParse(pageUrl)?.host.toLowerCase() ?? '';
+    final profile = profileForHost(host);
     try {
-      if (host.contains('eporner')) return await _eporner(pageUrl);
-      if (host.contains('fullporner')) return await _fullporner(pageUrl);
-      if (host.contains('thotchicks')) return await _thotchicks(pageUrl);
-      if (host.contains('youjizz')) return await _youjizz(pageUrl);
-      if (host.contains('hornyleak')) return await _hornyleak(pageUrl);
-      if (host.contains('influencersgonewild')) {
-        return await _influencers(pageUrl);
-      }
-      if (host.contains('leakporner')) return await _leakporner(pageUrl);
-      if (host.contains('leakslove')) return await _leakslove(pageUrl);
-      if (host.contains('pornone')) return await _pornone(pageUrl);
-      if (host.contains('fpo.xxx') || host.contains('thepornbang')) {
-        return await _kvsFlashvars(pageUrl);
-      }
-      if (host.contains('allpornstream')) {
-        return await _allPornStream(pageUrl);
-      }
-      if (host.contains('feettube')) return await _feettube(pageUrl);
-    } catch (_) {
-      return null; // generic mining remains the fallback
+      return switch (profile) {
+        'epornerXhr' => await _eporner(pageUrl),
+        'fullpornerPlayer' => await _fullporner(pageUrl),
+        'thotplayAes' => await _thotchicks(pageUrl),
+        'dataEncodings' => await _youjizz(pageUrl),
+        'hdplayerChain' => await _hornyleak(pageUrl),
+        'fluidMp4' => await _influencers(pageUrl),
+        'kauEmbed' => await _leakporner(pageUrl),
+        'porntnDoorway' => await _porntn(pageUrl),
+        'lplaygoPacked' => await _leakslove(pageUrl),
+        'pornoneVid2' => await _pornone(pageUrl),
+        'kvsFlashvars' => await _kvsFlashvars(pageUrl),
+        'apsMirrors' => await _allPornStream(pageUrl),
+        'xtremestream' => await _feettube(pageUrl),
+        _ => null, // shared profile: field-ranked extraction in _resolve
+      };
+    } catch (e) {
+      Diag.note('streams.dedicated.$profile', e);
+      return null;
     }
-    return null;
   }
 
   static int _heightOf(String label) =>
@@ -959,8 +1066,48 @@ abstract final class Streams {
     return Resolved(out, null, ttl: const Duration(hours: 2));
   }
 
-  /// leakporner: kau API (nonce from page) -> vidara embed ->
-  /// vidara.to/api/stream -> HLS (segments disguised as .woff2).
+  /// porntn: hosted videos carry standard KVS flashvars; doorway
+  /// videos have a no-player holder whose btn-play links to the same
+  /// slug on porndd.com (live 2026-12-21: 10/14 hosted, 4/14
+  /// doorway; both routes probe 206 with the page session cookie).
+  static Future<Resolved?> _porntn(String pageUrl) async {
+    final page = await get(
+      pageUrl,
+      referer: pageUrl,
+      timeout: const Duration(seconds: 10),
+    );
+    if (page == null) return null;
+    var candidates = extract(page.body, pageUrl)
+        .where((c) => c.rank <= 1)
+        .map((c) => c.copyWith(referer: pageUrl))
+        .toList();
+    if (candidates.isEmpty) {
+      final door = RegExp(
+        r'''class="btn-play"[^>]*href=["']([^"']+)["']|href=["']([^"']+)["'][^>]*class="btn-play"''',
+      ).firstMatch(page.body);
+      final target = door?.group(1) ?? door?.group(2);
+      if (target == null || !target.startsWith('http')) return null;
+      final hostPage = await get(
+        target,
+        referer: pageUrl,
+        timeout: const Duration(seconds: 10),
+      );
+      if (hostPage == null) return null;
+      candidates = extract(hostPage.body, target)
+          .where((c) => c.rank <= 1)
+          .map((c) => c.copyWith(referer: target))
+          .toList();
+    }
+    if (candidates.isEmpty) return null;
+    return Resolved(candidates, null, ttl: const Duration(minutes: 20));
+  }
+
+  /// leakporner: kau API (nonce from page) per player, dispatch on
+  /// the EMBED HOST (player numbering rotates per video, live
+  /// 2026-12-21). player1 = luluvids on both sampled videos: packed
+  /// JW config -> HLS master, probe 200 mpegurl. vidara CDN 404s,
+  /// my3cloud is Cloudflare-blocked (not bypassed), streamtape
+  /// tokens are IP-bound; those hosts are skipped, not guessed.
   static Future<Resolved?> _leakporner(String pageUrl) async {
     final page = await get(
       pageUrl,
@@ -977,48 +1124,52 @@ abstract final class Streams {
     final api = (cfgJson['api'] ?? '').toString();
     final nonce = (cfgJson['nonce'] ?? '').toString();
     if (api.isEmpty || nonce.isEmpty) return null;
-    final players = RegExp(
-      r'data-player="(player\d+)"',
-    ).allMatches(page.body).map((e) => e.group(1)!).toSet();
-    // player3 (vidara) is the verified path; others are unverified
-    // embeds, so only player3 is attempted before generic fallback.
-    if (players.isNotEmpty && !players.contains('player3')) return null;
-    final kau = await postJson(
-      api,
-      {'id': postId.group(1), 'p': 'player3'},
-      referer: pageUrl,
-      extraHeaders: {
-        'X-WP-Nonce': nonce,
-        'Origin': 'https://tv.leakporner.com',
-      },
-    );
-    if (kau == null) return null;
-    final embedUrl = (jsonDecode(kau.body)['u'] ?? '').toString();
-    final code = Uri.tryParse(embedUrl)?.pathSegments.lastOrNull;
-    if (code == null || code.isEmpty) return null;
-    final vidara = await postJson(
-      'https://vidara.to/api/stream',
-      {'filecode': code, 'device': 'ios', 'codecs': <String>[]},
-      referer: embedUrl,
-      extraHeaders: {'Origin': 'https://vidara.to'},
-    );
-    if (vidara == null) return null;
-    final stream = (jsonDecode(vidara.body)['streaming_url'] ?? '').toString();
-    if (!stream.startsWith('http')) return null;
-    return Resolved(
-      [
-        StreamCandidate(
-          stream,
-          'leakporner:${postId.group(1)}',
-          'Auto',
-          0,
-          referer: embedUrl,
-          hls: true,
-        ),
-      ],
-      null,
-      ttl: const Duration(minutes: 10),
-    );
+    final players =
+        RegExp(
+            r'data-player="(player\d+)"',
+          ).allMatches(page.body).map((e) => e.group(1)!).toSet().toList()
+          ..sort();
+    for (final player in players.isEmpty ? ['player1'] : players) {
+      final kau = await postJson(
+        api,
+        {'id': postId.group(1), 'p': player},
+        referer: pageUrl,
+        extraHeaders: {
+          'X-WP-Nonce': nonce,
+          'Origin': 'https://tv.leakporner.com',
+        },
+      );
+      if (kau == null) continue;
+      final embedUrl = (jsonDecode(kau.body)['u'] ?? '').toString();
+      final host = Uri.tryParse(embedUrl)?.host.toLowerCase() ?? '';
+      if (!host.contains('luluvids')) continue; // only verified host
+      final embed = await get(
+        embedUrl,
+        referer: pageUrl,
+        timeout: const Duration(seconds: 10),
+      );
+      if (embed == null) continue;
+      final unpacked = unpackDeanEdwards(embed.body) ?? embed.body;
+      final file = RegExp(
+        r'''sources:\s*\[\{file:"([^"]+)"\}''',
+      ).firstMatch(unpacked);
+      if (file == null) continue;
+      return Resolved(
+        [
+          StreamCandidate(
+            file.group(1)!,
+            'leakporner:${postId.group(1)}',
+            'Auto',
+            0,
+            referer: embedUrl,
+            hls: true,
+          ),
+        ],
+        null,
+        ttl: const Duration(minutes: 10),
+      );
+    }
+    return null;
   }
 
   /// leakslove: PLAYER 02 (lplaygo -> luplaylu) Dean Edwards packed
@@ -1372,8 +1523,11 @@ abstract final class Streams {
       timeout: const Duration(seconds: 12),
     );
     if (page == null) return null;
+    // Host census 2026-12-21: pervl6-11, j2, xporn (13/64 non-pervl
+    // were invisible). Anchored to the player path so tracker hosts
+    // (ccu./redirect.) can never match.
     final m = RegExp(
-      r'''(pervl\d+\.xtremestream\.xyz)[^"']*data=([0-9a-f]{32})''',
+      r'((?:pervl\d+|j\d+|xporn)\.xtremestream\.xyz)/player/index\.php\?data=([0-9a-f]{32})',
     ).firstMatch(page.body);
     if (m == null) return null;
     final host = m.group(1)!, vid = m.group(2)!;
@@ -1406,9 +1560,12 @@ abstract final class Streams {
           break;
         }
       }
-      if (out.isNotEmpty) {
+      if (out.isNotEmpty && await _xs1SegmentOk(out.first.url, player)) {
         return Resolved(_sorted(out), null, ttl: const Duration(minutes: 20));
       }
+      // j2/pervl7-9 serve xs1 playlists whose segments 404; those
+      // are route-B (encrypted) hosts — fall through, never return
+      // a playlist that cannot play (live 2026-12-21).
     }
     // Route B: token + key + manifest, same client/connection.
     final playerPage = await get(
@@ -1417,8 +1574,10 @@ abstract final class Streams {
       timeout: const Duration(seconds: 10),
     );
     if (playerPage == null) return null;
+    // Live call is XSFTK.boot("{vid}", "{token}", player) — the old
+    // regex demanded the closing paren and never matched.
     final tm = RegExp(
-      r'XSFTK\.boot\("([0-9a-f]{32})",\s*"([^"]+)"\)',
+      r'XSFTK\.boot\("([0-9a-f]{32})",\s*"([^"]+)"',
     ).firstMatch(playerPage.body);
     if (tm == null) return null;
     final token = tm.group(2)!;
@@ -1473,6 +1632,25 @@ abstract final class Streams {
     }
     if (out.isEmpty) return null;
     return Resolved(_sorted(out), null, ttl: const Duration(minutes: 20));
+  }
+
+  /// Route-A acceptance: variant playlist's first segment must
+  /// probe as real TS/video, not just the master listing variants.
+  static Future<bool> _xs1SegmentOk(String variantUrl, String referer) async {
+    final variant = await get(
+      variantUrl,
+      referer: referer,
+      timeout: const Duration(seconds: 10),
+    );
+    if (variant == null || !variant.body.contains('#EXTM3U')) return false;
+    for (final line in variant.body.split('\n')) {
+      final seg = line.trim();
+      if (seg.isEmpty || seg.startsWith('#')) continue;
+      final url = Uri.parse(variantUrl).resolve(seg).toString();
+      final p = await probe(url, referer);
+      return p.ok;
+    }
+    return false;
   }
 
   /// Manifest decrypt: XOR with repeating SHA256("M|{vid}|{token}").
@@ -1546,6 +1724,28 @@ abstract final class Streams {
 /// downloader only ever see plain MPEG-TS on 127.0.0.1.
 abstract final class _FeetProxy {
   static HttpServer? _server;
+  static int _activeSegments = 0;
+  static final List<Completer<void>> _segmentWaiters = [];
+
+  /// At most 2 segments buffered/decrypted at once (RAM bound);
+  /// AVPlayer prefetches aggressively and each segment is MBs.
+  static Future<void> _acquireSegment() async {
+    if (_activeSegments < 2) {
+      _activeSegments++;
+      return;
+    }
+    final c = Completer<void>();
+    _segmentWaiters.add(c);
+    await c.future;
+  }
+
+  static void _releaseSegment() {
+    if (_segmentWaiters.isNotEmpty) {
+      _segmentWaiters.removeAt(0).complete();
+    } else {
+      _activeSegments--;
+    }
+  }
   static final Map<String, _FeetSession> _sessions = {};
   static int _seq = 0;
 
@@ -1617,6 +1817,19 @@ abstract final class _FeetProxy {
       return;
     }
     final i = int.parse(seg.group(1)!);
+    await _acquireSegment();
+    try {
+      await _serveSegment(req, session, i);
+    } finally {
+      _releaseSegment();
+    }
+  }
+
+  static Future<void> _serveSegment(
+    HttpRequest req,
+    _FeetSession session,
+    int i,
+  ) async {
     final cdn = session.cdns[i % session.cdns.length];
     final raw = await getBytes(
       'https://$cdn/cdn/down/${session.vid}/${session.quality}_enc/'

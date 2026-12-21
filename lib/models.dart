@@ -21,8 +21,13 @@ class VideoItem {
   }
 
   String get key => url.split('?').first.toLowerCase();
-  String get titleKey =>
-      title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+
+  /// Unicode-aware normalized title (Arabic/accented titles must not
+  /// collapse to an empty dedupe key).
+  String get titleKey => title
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+      .trim();
 
   Map<String, dynamic> toJson() => {
         't': title,
@@ -40,6 +45,16 @@ class VideoItem {
         referer: (j['r'] ?? j['referer'] ?? '').toString(),
       );
 }
+
+/// The one displayability rule, shared by fresh parsing, disk cache,
+/// Store restoration and seed preparation: real URL, real thumbnail,
+/// duration >= 30s. Restored items must re-pass it (a cache written by
+/// an older build, or a missing duration defaulting to 0, must not
+/// resurrect sub-30s results after restart).
+bool isDisplayableResult(VideoItem v) =>
+    v.url.trim().isNotEmpty &&
+    v.thumb.trim().isNotEmpty &&
+    v.seconds >= 30;
 
 /// "12:46" / "1:02:03" / "25 min" / "25" (minutes) -> seconds, 0 if unknown.
 int parseDuration(String raw) {

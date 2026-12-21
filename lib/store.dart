@@ -50,7 +50,7 @@ class Store extends ChangeNotifier {
     try {
       return (jsonDecode(_p!.getString(k) ?? '[]') as List)
           .map((e) => VideoItem.fromJson(Map<String, dynamic>.from(e as Map)))
-          .where((v) => v.url.isNotEmpty && v.thumb.trim().isNotEmpty)
+          .where(isDisplayableResult)
           .toList();
     } catch (_) {
       return [];

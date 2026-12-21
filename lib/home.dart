@@ -75,7 +75,16 @@ class _HomePageState extends State<HomePage> {
       _videos = _pageCache[page] ?? [];
     });
     _sub = Search.instance
-        .stream(cat.toLowerCase(), channel: 'home', page: page)
+        .stream(
+          cat.toLowerCase(),
+          channel: 'home',
+          page: page,
+          onHasNext: (hasNext) {
+            if (mounted && hasNext && _maxPage < page + 1) {
+              setState(() => _maxPage = page + 1);
+            }
+          },
+        )
         .listen(
           (list) {
             if (mounted) {
@@ -83,11 +92,6 @@ class _HomePageState extends State<HomePage> {
                 _videos = list;
                 _loading = false;
                 _pageCache[page] = list;
-                // A full page means a next page almost certainly exists;
-                // it is only numbered once probed by visiting it.
-                if (list.length >= 20 && _maxPage < page + 1) {
-                  _maxPage = page + 1;
-                }
               });
             }
           },
@@ -141,11 +145,13 @@ class _HomePageState extends State<HomePage> {
         ),
         SliverToBoxAdapter(
           child: SizedBox(
-            height: 42,
+            // 52px container minus 4px vertical padding on each side =
+            // a 44px minimum touch target for each category chip.
+            height: 52,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               physics: scrollPhysics,
-              padding: EdgeInsets.symmetric(horizontal: m, vertical: 3),
+              padding: EdgeInsets.symmetric(horizontal: m, vertical: 4),
               itemCount: kCategories.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (_, i) {

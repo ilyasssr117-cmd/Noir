@@ -52,6 +52,7 @@ class _PlayerPageState extends State<PlayerPage> {
   String? _flash;
   bool? _flashForward;
   int _skipTotal = 0;
+  final _seekAcc = SeekAccumulator();
   Timer? _hide, _flashTimer;
   double _speedBefore = 1;
   bool _boosting = false;
@@ -93,6 +94,7 @@ class _PlayerPageState extends State<PlayerPage> {
     });
     _flashTimer?.cancel();
     _flashTimer = Timer(const Duration(milliseconds: 700), () {
+      _seekAcc.reset();
       if (mounted) {
         setState(() {
           _flash = null;
@@ -104,7 +106,7 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   void _skip(bool forward) {
-    doubleTapSeek(c, forward: forward);
+    doubleTapSeek(c, forward: forward, accumulator: _seekAcc);
     _skipTotal = accumulateSkip(_skipTotal, _flashForward, forward);
     _showFlash('${forward ? '+' : '-'}$_skipTotal' 's', forward: forward);
   }
@@ -198,6 +200,14 @@ class _PlayerPageState extends State<PlayerPage> {
       horizontalInset: 16,
       bottomInset: context.safe.bottom + 10,
       onSeek: (target) {
+        _seekAcc.reset();
+        if (mounted) {
+          setState(() {
+            _skipTotal = 0;
+            _flash = null;
+            _flashForward = null;
+          });
+        }
         c.seekTo(target);
         _scheduleHide();
       },
