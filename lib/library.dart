@@ -12,7 +12,10 @@ import 'widgets.dart';
 
 class LibraryPage extends StatefulWidget {
   final bool active;
-  const LibraryPage({super.key, this.active = true});
+
+  /// Shell-owned; see HomePage.scrollController.
+  final ScrollController? scrollController;
+  const LibraryPage({super.key, this.active = true, this.scrollController});
   @override
   State<LibraryPage> createState() => _LibraryPageState();
 }
@@ -35,7 +38,8 @@ class _LibraryPageState extends State<LibraryPage> {
             ? active.isEmpty && store.downloads.isEmpty
             : list.isEmpty;
         return CustomScrollView(
-          primary: widget.active,
+          controller: widget.scrollController,
+          primary: false,
           physics: scrollPhysics,
           slivers: [
             navBar(context, 'Library'),

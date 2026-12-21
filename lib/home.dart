@@ -18,7 +18,14 @@ class HomePage extends StatefulWidget {
   /// True when this is the visible tab: only then is its scroll view
   /// the primary one, so iOS status-bar tap scrolls THIS page top.
   final bool active;
-  const HomePage({super.key, this.active = true});
+
+  /// Owned by the shell: the shell exposes the ACTIVE tab's controller
+  /// through a PrimaryScrollController ABOVE its Scaffold, which is the
+  /// only place Scaffold's iOS status-bar tap looks. A page-local
+  /// PrimaryScrollController below the Scaffold shadows the route's and
+  /// the tap reaches a controller with no clients.
+  final ScrollController? scrollController;
+  const HomePage({super.key, this.active = true, this.scrollController});
   @override
   State<HomePage> createState() => _HomePageState();
 }
@@ -32,7 +39,7 @@ class _HomePageState extends State<HomePage> {
   final Map<int, List<VideoItem>> _pageCache = {};
   final Set<int> _donePages = {};
   final Map<int, double> _scrollAt = {};
-  final _scroll = ScrollController();
+  late final _scroll = widget.scrollController ?? ScrollController();
   StreamSubscription<List<VideoItem>>? _sub;
 
   @override
@@ -116,132 +123,125 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final store = Store.instance;
     final m = context.margin;
-    return PrimaryScrollController(
+    return CustomScrollView(
       controller: _scroll,
-      child: CustomScrollView(
-        controller: widget.active ? null : _scroll,
-        primary: widget.active,
-        physics: scrollPhysics,
-        scrollCacheExtent: const ScrollCacheExtent.pixels(700),
-        slivers: [
-          navBar(context, 'Home'),
-          CupertinoSliverRefreshControl(
-            onRefresh: () async {
-              await Search.instance.clearCache();
-              _pageCache.clear();
-              _donePages.clear();
-              _scrollAt.clear();
-              _load(_category);
-            },
-          ),
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 42,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                physics: scrollPhysics,
-                padding: EdgeInsets.symmetric(horizontal: m, vertical: 3),
-                itemCount: kCategories.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final c = kCategories[i];
-                  final sel = c == _category;
-                  return NoirChip(
-                    label: c,
-                    selected: sel,
-                    onPressed: () => _load(c),
-                  );
-                },
-              ),
+      primary: false,
+      physics: scrollPhysics,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(700),
+      slivers: [
+        navBar(context, 'Home'),
+        CupertinoSliverRefreshControl(
+          onRefresh: () async {
+            await Search.instance.clearCache();
+            _pageCache.clear();
+            _donePages.clear();
+            _scrollAt.clear();
+            _load(_category);
+          },
+        ),
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 42,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: scrollPhysics,
+              padding: EdgeInsets.symmetric(horizontal: m, vertical: 3),
+              itemCount: kCategories.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final c = kCategories[i];
+                final sel = c == _category;
+                return NoirChip(
+                  label: c,
+                  selected: sel,
+                  onPressed: () => _load(c),
+                );
+              },
             ),
           ),
-          ListenableBuilder(
-            listenable: store,
-            builder: (_, __) {
-              final history = store.history
-                  .where((v) => v.thumb.trim().isNotEmpty)
-                  .toList();
-              if (history.isEmpty) {
-                return const SliverToBoxAdapter(child: SizedBox.shrink());
-              }
-              final w = MediaQuery.sizeOf(context).shortestSide < 600
-                  ? 220.0
-                  : 260.0;
-              return SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SectionTitle(
-                      'Continue Watching',
-                      top: 12,
-                      bottom: 10,
-                    ),
-                    SizedBox(
-                      height: cellHeight(context, w),
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        physics: scrollPhysics,
-                        padding: EdgeInsets.symmetric(horizontal: m),
-                        itemCount: history.take(10).length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 14),
-                        itemBuilder: (_, i) => SizedBox(
-                          width: w,
-                          child: VideoCard(
-                            memWidth: 660,
-                            video: history[i],
-                            related: history,
-                          ),
+        ),
+        ListenableBuilder(
+          listenable: store,
+          builder: (_, __) {
+            final history = store.history
+                .where((v) => v.thumb.trim().isNotEmpty)
+                .toList();
+            if (history.isEmpty) {
+              return const SliverToBoxAdapter(child: SizedBox.shrink());
+            }
+            final w = MediaQuery.sizeOf(context).shortestSide < 600
+                ? 220.0
+                : 260.0;
+            return SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SectionTitle('Continue Watching', top: 12, bottom: 10),
+                  SizedBox(
+                    height: cellHeight(context, w),
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      physics: scrollPhysics,
+                      padding: EdgeInsets.symmetric(horizontal: m),
+                      itemCount: history.take(10).length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 14),
+                      itemBuilder: (_, i) => SizedBox(
+                        width: w,
+                        child: VideoCard(
+                          memWidth: 660,
+                          video: history[i],
+                          related: history,
                         ),
                       ),
                     ),
-                  ],
-                ),
-              );
-            },
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        if (_videos.isEmpty)
+          SliverToBoxAdapter(
+            child: SectionTitle(
+              'Latest $_category',
+              key: ValueKey('latest-$_category'),
+              top: 16,
+              bottom: 10,
+            ),
           ),
-          if (_videos.isEmpty)
-            SliverToBoxAdapter(
-              child: SectionTitle(
-                'Latest $_category',
-                key: ValueKey('latest-$_category'),
-                top: 16,
-                bottom: 10,
-              ),
+        if (_loading && _videos.isEmpty)
+          const SliverSkeletonGrid()
+        else if (_videos.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Empty(
+              icon: CupertinoIcons.exclamationmark_triangle,
+              title: 'No Videos',
+              hint: 'Check your connection, then try again.',
+              action: 'Try Again',
+              onAction: () => _load(_category),
             ),
-          if (_loading && _videos.isEmpty)
-            const SliverSkeletonGrid()
-          else if (_videos.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Empty(
-                icon: CupertinoIcons.exclamationmark_triangle,
-                title: 'No Videos',
-                hint: 'Check your connection, then try again.',
-                action: 'Try Again',
-                onAction: () => _load(_category),
-              ),
-            )
-          else ...[
-            SliverToBoxAdapter(
-              child: SectionTitle(
-                'Latest $_category',
-                key: ValueKey('latest-$_category'),
-                top: 16,
-                bottom: 10,
-              ),
+          )
+        else ...[
+          SliverToBoxAdapter(
+            child: SectionTitle(
+              'Latest $_category',
+              key: ValueKey('latest-$_category'),
+              top: 16,
+              bottom: 10,
             ),
-            SliverVideoGrid(
-              key: ValueKey('grid-$_category-$_page'),
-              videos: _videos,
-              related: _videos,
-              bottom: _maxPage > 1 ? 4 : null,
-            ),
-            SliverToBoxAdapter(
-              child: PageBar(page: _page, maxPage: _maxPage, onPage: _goPage),
-            ),
-          ],
+          ),
+          SliverVideoGrid(
+            key: ValueKey('grid-$_category-$_page'),
+            videos: _videos,
+            related: _videos,
+            bottom: _maxPage > 1 ? 4 : null,
+          ),
+          SliverToBoxAdapter(
+            child: PageBar(page: _page, maxPage: _maxPage, onPage: _goPage),
+          ),
         ],
-      ),
+      ],
     );
   }
 }

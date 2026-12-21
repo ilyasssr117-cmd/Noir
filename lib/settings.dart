@@ -14,7 +14,10 @@ import 'widgets.dart';
 
 class SettingsPage extends StatelessWidget {
   final bool active;
-  const SettingsPage({super.key, this.active = true});
+
+  /// Shell-owned; see HomePage.scrollController.
+  final ScrollController? scrollController;
+  const SettingsPage({super.key, this.active = true, this.scrollController});
 
   /// Bumped after Clear Cache so the size row recomputes instead of
   /// keeping the stale FutureBuilder snapshot.
@@ -57,7 +60,8 @@ class SettingsPage extends StatelessWidget {
       builder: (_, __) => ColoredBox(
         color: N.groupBg,
         child: CustomScrollView(
-          primary: active,
+          controller: scrollController,
+          primary: false,
           physics: scrollPhysics,
           scrollCacheExtent: const ScrollCacheExtent.pixels(700),
           slivers: [

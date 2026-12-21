@@ -156,6 +156,22 @@ class _ShellState extends State<Shell> {
   NoirTab _tab = NoirTab.home;
   bool _minimized = false;
 
+  /// One scroll controller per tab, owned here so the shell can expose
+  /// the ACTIVE tab's controller through a PrimaryScrollController
+  /// ABOVE the Scaffold. That is the only ancestor Scaffold's iOS
+  /// status-bar tap consults (PrimaryScrollController.maybeOf on the
+  /// Scaffold's own context): page-local wrappers below the Scaffold
+  /// shadow the route's controller, leaving the tap with no clients.
+  final _scrollControllers = [for (var i = 0; i < 4; i++) ScrollController()];
+
+  @override
+  void dispose() {
+    for (final c in _scrollControllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
   /// One widget set per brightness. Reusing the same instances keeps tab
   /// switches and dock minimize from rebuilding pages; switching
   /// brightness hands the elements fresh instances, so every page rebuilds
@@ -166,10 +182,22 @@ class _ShellState extends State<Shell> {
     // Fresh instances each build: palette rebuild + active-tab flag
     // for status-bar scroll-to-top (state survives: same types).
     _pagesByBrightness[b] = [
-      HomePage(active: _tab == NoirTab.home),
-      SearchPage(active: _tab == NoirTab.search),
-      LibraryPage(active: _tab == NoirTab.library),
-      SettingsPage(active: _tab == NoirTab.settings),
+      HomePage(
+        active: _tab == NoirTab.home,
+        scrollController: _scrollControllers[NoirTab.home.index],
+      ),
+      SearchPage(
+        active: _tab == NoirTab.search,
+        scrollController: _scrollControllers[NoirTab.search.index],
+      ),
+      LibraryPage(
+        active: _tab == NoirTab.library,
+        scrollController: _scrollControllers[NoirTab.library.index],
+      ),
+      SettingsPage(
+        active: _tab == NoirTab.settings,
+        scrollController: _scrollControllers[NoirTab.settings.index],
+      ),
     ];
     return _pagesByBrightness[b]!;
   }
@@ -202,47 +230,50 @@ class _ShellState extends State<Shell> {
     // The keyboard covers the dock, as in system apps.
     final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
     final brightness = BrightnessScope.of(context);
-    return Scaffold(
-      backgroundColor: N.bg,
-      body: Stack(
-        children: [
-          // Exactly one page is painted and hit-testable; the rest are
-          // offstage (state kept: scroll position, loaded feeds). The
-          // previous Stack+AnimatedOpacity+TickerMode froze the outgoing
-          // page mid-fade — its ticker was disabled — so it stayed painted
-          // over the incoming page and tabs appeared not to switch.
-          Positioned.fill(
-            child: NotificationListener<UserScrollNotification>(
-              onNotification: _onScroll,
-              child: IndexedStack(
-                index: _tab.index,
-                sizing: StackFit.expand,
-                children: [
-                  // Hidden tabs keep state but their tickers pause:
-                  // no skeleton pulse / animations burning frames
-                  // off-screen. (IndexedStack, not opacity: exactly
-                  // one page is painted and hit-testable.)
-                  for (var i = 0; i < 4; i++)
-                    TickerMode(
-                      enabled: i == _tab.index,
-                      child: _pages(brightness)[i],
-                    ),
-                ],
+    return PrimaryScrollController(
+      controller: _scrollControllers[_tab.index],
+      child: Scaffold(
+        backgroundColor: N.bg,
+        body: Stack(
+          children: [
+            // Exactly one page is painted and hit-testable; the rest are
+            // offstage (state kept: scroll position, loaded feeds). The
+            // previous Stack+AnimatedOpacity+TickerMode froze the outgoing
+            // page mid-fade — its ticker was disabled — so it stayed painted
+            // over the incoming page and tabs appeared not to switch.
+            Positioned.fill(
+              child: NotificationListener<UserScrollNotification>(
+                onNotification: _onScroll,
+                child: IndexedStack(
+                  index: _tab.index,
+                  sizing: StackFit.expand,
+                  children: [
+                    // Hidden tabs keep state but their tickers pause:
+                    // no skeleton pulse / animations burning frames
+                    // off-screen. (IndexedStack, not opacity: exactly
+                    // one page is painted and hit-testable.)
+                    for (var i = 0; i < 4; i++)
+                      TickerMode(
+                        enabled: i == _tab.index,
+                        child: _pages(brightness)[i],
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-          if (!keyboard)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: NoirDock(
-                selected: _tab,
-                minimized: _minimized,
-                onSelect: _select,
+            if (!keyboard)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: NoirDock(
+                  selected: _tab,
+                  minimized: _minimized,
+                  onSelect: _select,
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
