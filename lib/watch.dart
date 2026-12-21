@@ -771,7 +771,7 @@ class _WatchPageState extends State<WatchPage> {
             Text(
               label,
               maxLines: 1,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
                 color: N.sub,
