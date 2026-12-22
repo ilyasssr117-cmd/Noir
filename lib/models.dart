@@ -5,6 +5,14 @@ class VideoItem {
   final int seconds; // duration, always > 0 for search results
   final String referer;
   final int score;
+
+  /// Channel / performer / model name(s) from the search card, when the
+  /// source exposes them ('' when it does not). Smart-search signal:
+  /// a performer can be in the video without being in the title.
+  final String channel;
+
+  /// Tag / category names from the search card, space-joined.
+  final String tags;
   const VideoItem({
     required this.title,
     required this.url,
@@ -12,7 +20,20 @@ class VideoItem {
     required this.seconds,
     this.referer = '',
     this.score = 0,
+    this.channel = '',
+    this.tags = '',
   });
+
+  VideoItem copyWith({int? score}) => VideoItem(
+    title: title,
+    url: url,
+    thumb: thumb,
+    seconds: seconds,
+    referer: referer,
+    score: score ?? this.score,
+    channel: channel,
+    tags: tags,
+  );
 
   String get duration {
     final h = seconds ~/ 3600, m = (seconds % 3600) ~/ 60, s = seconds % 60;
@@ -30,20 +51,25 @@ class VideoItem {
       .trim();
 
   Map<String, dynamic> toJson() => {
-        't': title,
-        'u': url,
-        'th': thumb,
-        's': seconds,
-        'r': referer,
-      };
+    't': title,
+    'u': url,
+    'th': thumb,
+    's': seconds,
+    'r': referer,
+    'c': channel,
+    'g': tags,
+  };
   factory VideoItem.fromJson(Map<String, dynamic> j) => VideoItem(
-        title: (j['t'] ?? j['title'] ?? '').toString(),
-        url: (j['u'] ?? j['url'] ?? '').toString(),
-        thumb: (j['th'] ?? j['thumb'] ?? '').toString(),
-        seconds: (j['s'] as num?)?.toInt() ??
-            parseDuration((j['duration'] ?? '').toString()),
-        referer: (j['r'] ?? j['referer'] ?? '').toString(),
-      );
+    title: (j['t'] ?? j['title'] ?? '').toString(),
+    url: (j['u'] ?? j['url'] ?? '').toString(),
+    thumb: (j['th'] ?? j['thumb'] ?? '').toString(),
+    seconds:
+        (j['s'] as num?)?.toInt() ??
+        parseDuration((j['duration'] ?? '').toString()),
+    referer: (j['r'] ?? j['referer'] ?? '').toString(),
+    channel: (j['c'] ?? j['channel'] ?? '').toString(),
+    tags: (j['g'] ?? j['tags'] ?? '').toString(),
+  );
 }
 
 /// The one displayability rule, shared by fresh parsing, disk cache,
@@ -52,9 +78,7 @@ class VideoItem {
 /// an older build, or a missing duration defaulting to 0, must not
 /// resurrect sub-30s results after restart).
 bool isDisplayableResult(VideoItem v) =>
-    v.url.trim().isNotEmpty &&
-    v.thumb.trim().isNotEmpty &&
-    v.seconds >= 30;
+    v.url.trim().isNotEmpty && v.thumb.trim().isNotEmpty && v.seconds >= 30;
 
 /// "12:46" / "1:02:03" / "25 min" / "25" (minutes) -> seconds, 0 if unknown.
 int parseDuration(String raw) {

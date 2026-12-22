@@ -125,19 +125,199 @@ abstract final class SearchParser {
     '/sitemap',
   ];
 
-  static int _score(String title, String url, String query) {
-    final t = title.toLowerCase(), q = query.trim().toLowerCase();
-    if (q.isEmpty) return 1;
-    if (t == q) return 1000;
-    if (t.contains(q)) return 900;
-    final words = q.split(RegExp(r'\s+')).where((w) => w.length > 1).toList();
-    if (words.isEmpty) return 1;
-    final hits = words
-        .where((w) => t.contains(w) || url.toLowerCase().contains(w))
-        .length;
-    if (hits == words.length) return 600 + hits;
-    if (hits > 0) return 100 + hits * 10;
-    return 0;
+  /// ---- Smart search scoring (user, 2026-12-22) ----
+  ///
+  /// Sites return intruders (same surname, different person) AND real
+  /// hits whose title never mentions the query (performer is a cast
+  /// member / channel owner). Strict title filtering would lose the
+  /// real hits, so nothing is deleted: results are SCORED and tiered.
+  ///
+  ///   Score = 40*channelOrPerformerMatch
+  ///         + 30*fullNameInUrlOrTags
+  ///         + 20*fullNameInTitle
+  ///         + min(30, 15*(sourcesCount-1))   // consensus, capped
+  ///         + 10*clamp(sourceTrust, 0, 1)
+  ///         - 35*nameConflict   // same last name, different first,
+  ///                             // and no channel/url match
+  ///         - 25*noSignalAtAll
+  ///
+  /// Tiers: >=50 confirmed, 20-49 probable, <20 tail (shown last,
+  /// never dropped). sourcesCount is counted AFTER dedupe by
+  /// normalized title + exact duration, distinct hosts only, so one
+  /// site mirroring itself cannot inflate consensus.
+  static List<String> _tokens(String raw) {
+    var v = raw.toLowerCase();
+    try {
+      v = Uri.decodeComponent(v);
+    } catch (_) {}
+    return v
+        .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
+        .where((t) => t.isNotEmpty)
+        .toList();
+  }
+
+  /// Name normalization: spaces/dashes/underscores/dots vanish, so
+  /// "mew slut", "mew-slut" and "mewslut" are the same name.
+  static String _norm(String raw) => _tokens(raw).join();
+
+  static bool _fullMatch(String field, List<String> qTokens, String qNorm) {
+    if (field.isEmpty || qNorm.isEmpty) return false;
+    if (_norm(field).contains(qNorm)) return true;
+    final ft = _tokens(field).toSet();
+    return qTokens.every(ft.contains);
+  }
+
+  static bool _anySignal(String field, List<String> qTokens) {
+    if (field.isEmpty) return false;
+    final ft = _tokens(field).toSet();
+    final fn = _norm(field);
+    return qTokens.any((w) => ft.contains(w) || fn.contains(w));
+  }
+
+  /// Initial per-host trust in [0,1]: how clean that source's own
+  /// search proved in live checks. Random-fallback hosts (gibberish
+  /// returns a popular list) sit lowest; direct-mp4 sources highest.
+  /// A starting table, meant to be tuned from real performance.
+  static double sourceTrust(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    if (_randomFallbackHosts.any(host.endsWith)) return 0.2;
+    if (host.contains('allpornstream') || host.contains('feettube')) {
+      return 0.5;
+    }
+    if (host.contains('pornone') ||
+        host.contains('fpo.xxx') ||
+        host.contains('thepornbang') ||
+        host.contains('watchporn') ||
+        host.contains('ifuqyou') ||
+        host.contains('eporner') ||
+        host.contains('youjizz')) {
+      return 0.9;
+    }
+    return 0.7;
+  }
+
+  /// The formula above for one item. [sourcesCount] = distinct hosts
+  /// that returned this same video (title+duration) for this query.
+  static int smartScore(
+    VideoItem v,
+    String query, {
+    int sourcesCount = 1,
+    double? trust,
+  }) {
+    final qTokens = _tokens(query);
+    if (qTokens.isEmpty) return 1;
+    final qNorm = qTokens.join();
+    final channelMatch = _fullMatch(v.channel, qTokens, qNorm);
+    final urlTagsMatch =
+        _fullMatch(v.url, qTokens, qNorm) || _fullMatch(v.tags, qTokens, qNorm);
+    final titleMatch = _fullMatch(v.title, qTokens, qNorm);
+    final signal =
+        channelMatch ||
+        urlTagsMatch ||
+        titleMatch ||
+        _anySignal(v.title, qTokens) ||
+        _anySignal(v.url, qTokens) ||
+        _anySignal(v.channel, qTokens) ||
+        _anySignal(v.tags, qTokens);
+    // Name conflict: "Mia Steele" for query "Valerica Steele" — same
+    // last name token, a different token right before it, first name
+    // nowhere, and no explicit channel/url match to excuse it.
+    var conflict = false;
+    if (qTokens.length >= 2 && !channelMatch && !urlTagsMatch) {
+      final first = qTokens.first, last = qTokens.last;
+      final fields = [v.title, v.url, v.channel, v.tags];
+      final firstSeen = fields.any((f) => _anySignal(f, [first]));
+      if (!firstSeen) {
+        for (final f in fields) {
+          final ft = _tokens(f);
+          for (var i = 1; i < ft.length; i++) {
+            if (ft[i] == last && ft[i - 1] != first) conflict = true;
+          }
+        }
+      }
+    }
+    final consensus = sourcesCount <= 1
+        ? 0
+        : (15 * (sourcesCount - 1)).clamp(0, 30);
+    final trustBonus = 10 * (trust ?? sourceTrust(v.url)).clamp(0.0, 1.0);
+    final total =
+        (channelMatch ? 40 : 0) +
+        (urlTagsMatch ? 30 : 0) +
+        (titleMatch ? 20 : 0) +
+        consensus +
+        trustBonus -
+        (conflict ? 35 : 0) -
+        (signal ? 0 : 25);
+    return total.round();
+  }
+
+  /// 0 = confirmed (>=50), 1 = probable (20-49), 2 = tail (<20).
+  static int tierOf(int score) => score >= 50 ? 0 : (score >= 20 ? 1 : 2);
+
+  /// Exact-phrase-in-title tiebreak inside a tier (ordering only,
+  /// not part of the score): "Diva Nisrin" leads "Nisrin meets diva".
+  static bool _exactPhrase(VideoItem v, String query) {
+    final q = _tokens(query);
+    if (q.length < 2) return false;
+    final t = _tokens(v.title);
+    for (var i = 0; i + q.length <= t.length; i++) {
+      var ok = true;
+      for (var j = 0; j < q.length; j++) {
+        if (t[i + j] != q[j]) ok = false;
+      }
+      if (ok) return true;
+    }
+    return false;
+  }
+
+  /// Distinct-host count per video identity (normalized title +
+  /// exact duration) across [items] — consensus input, post-dedupe.
+  static Map<String, int> consensusCounts(Iterable<VideoItem> items) {
+    final hosts = <String, Set<String>>{};
+    for (final v in items) {
+      if (v.titleKey.isEmpty) continue;
+      final host = Uri.tryParse(v.url)?.host.toLowerCase() ?? v.url;
+      hosts.putIfAbsent('${v.titleKey}|${v.seconds}', () => {}).add(host);
+    }
+    return {for (final e in hosts.entries) e.key: e.value.length};
+  }
+
+  /// Rescore [items] with consensus from the whole list, then order
+  /// by tier, exact phrase, score, arrival. Nothing is removed.
+  static List<VideoItem> rankBatch(
+    List<VideoItem> items,
+    String query, {
+    Map<String, int>? countsOverride,
+  }) {
+    if (query.trim().isEmpty) return items;
+    // countsOverride: consensus measured BEFORE dedupe (distinct
+    // hosts per title+duration); without it counts come from items.
+    final counts = countsOverride ?? consensusCounts(items);
+    final scored = <(int, VideoItem)>[
+      for (var i = 0; i < items.length; i++)
+        (
+          i,
+          items[i].copyWith(
+            score: smartScore(
+              items[i],
+              query,
+              sourcesCount:
+                  counts['${items[i].titleKey}|${items[i].seconds}'] ?? 1,
+            ),
+          ),
+        ),
+    ];
+    scored.sort((a, b) {
+      final tier = tierOf(a.$2.score).compareTo(tierOf(b.$2.score));
+      if (tier != 0) return tier;
+      final exact = (_exactPhrase(b.$2, query) ? 1 : 0).compareTo(
+        _exactPhrase(a.$2, query) ? 1 : 0,
+      );
+      if (exact != 0) return exact;
+      final byScore = b.$2.score.compareTo(a.$2.score);
+      return byScore != 0 ? byScore : a.$1.compareTo(b.$1);
+    });
+    return [for (final e in scored) e.$2];
   }
 
   /// Relevance for one card/item against [query].
@@ -198,8 +378,9 @@ abstract final class SearchParser {
     List<VideoItem> current,
   ) {
     final urls = previouslySeen.map((v) => v.key).toSet();
-    final titles =
-        previouslySeen.map((v) => '${v.titleKey}|${v.seconds}').toSet();
+    final titles = previouslySeen
+        .map((v) => '${v.titleKey}|${v.seconds}')
+        .toSet();
     return current.where((v) {
       final titleIdentity = '${v.titleKey}|${v.seconds}';
       return !urls.contains(v.key) &&
@@ -227,7 +408,7 @@ abstract final class SearchParser {
   /// every other source returns 0 cards or a strong no-result
   /// marker for 'zzxqwvkj', and no strong marker appears on any
   /// source's real 'feet' page. Thumbnail and >=30s gates always
-  /// apply before this; exact matches still order first via _score.
+  /// apply before this; exact matches still order first via smartScore tiers.
   static List<VideoItem> _trustSiteResults(
     List<VideoItem> items,
     String query, {
@@ -245,27 +426,21 @@ abstract final class SearchParser {
   }
 
   /// Cache seed, applied BEFORE first paint only: displayable items
-  /// are trusted (smart search — no title dropping) and sorted by
-  /// score descending so exact-phrase items lead from the first
-  /// frame. Scores are recomputed because disk-cache items carry
-  /// score 0 (not persisted). Ties keep cached order. After first
-  /// paint nothing reorders: late arrivals append below.
+  /// are trusted (smart search — no title dropping) and ordered by
+  /// smart-score tier (confirmed, probable, tail). Scores are
+  /// recomputed because disk-cache items carry score 0 (not
+  /// persisted). Ties keep cached order. After first paint nothing
+  /// reorders: late arrivals append below.
   static List<VideoItem> prepareSeed(List<VideoItem> items, String query) {
     final displayable = items.where(isDisplayableResult).toList();
     final trusted = _trustSiteResults(displayable, query).toSet();
-    final kept = <(int, VideoItem)>[
-      for (var i = 0; i < items.length; i++)
-        if (trusted.contains(items[i])) (i, items[i]),
+    final kept = [
+      for (final v in items)
+        if (trusted.contains(v)) v,
     ];
-    kept.sort((a, b) {
-      final byScore = _score(
-        b.$2.title,
-        b.$2.url,
-        query,
-      ).compareTo(_score(a.$2.title, a.$2.url, query));
-      return byScore != 0 ? byScore : a.$1.compareTo(b.$1);
-    });
-    return [for (final e in kept) e.$2];
+    // Tiered smart-score order for first paint; tail sinks, nothing
+    // is dropped. After first paint nothing reorders.
+    return rankBatch(kept, query);
   }
 
   static bool _junk(String title, String url) {
@@ -358,6 +533,44 @@ abstract final class SearchParser {
     return title;
   }
 
+  /// Channel/performer + tag names from the card around [a]: links to
+  /// model/channel/pornstar/user pages and tag/category pages inside
+  /// the smallest bounded ancestor. Bounded like _cardDuration so a
+  /// neighbour card's performer is never borrowed.
+  static (String, String) _cardSignals(Element a) {
+    Element? el = a.parent;
+    for (var i = 0; i < 4 && el != null; i++) {
+      final text = el.text.replaceAll(RegExp(r'\s+'), ' ');
+      if (text.length <= 700 && el.querySelectorAll('img').length <= 2) {
+        final channel = <String>[];
+        final tags = <String>[];
+        for (final link in el.querySelectorAll('a[href]')) {
+          final href = (link.attributes['href'] ?? '').toLowerCase();
+          final label = link.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+          final slug =
+              href.split('/').where((e) => e.isNotEmpty).lastOrNull ?? '';
+          final value = label.length >= 2 ? label : slug;
+          if (value.isEmpty) continue;
+          if (href.contains('/model') ||
+              href.contains('/channel') ||
+              href.contains('/pornstar') ||
+              href.contains('/performer') ||
+              href.contains('/user/') ||
+              href.contains('/profile')) {
+            channel.add(value);
+          } else if (href.contains('/tag') || href.contains('/categor')) {
+            tags.add(value);
+          }
+        }
+        if (channel.isNotEmpty || tags.isNotEmpty) {
+          return (channel.join(' '), tags.join(' '));
+        }
+      }
+      el = el.parent;
+    }
+    return ('', '');
+  }
+
   static List<VideoItem> parse(String body, String pageUrl, String query) {
     // Explicit no-result marker = the page is excluded, however many
     // fallback cards it carries. Strong markers only: live check
@@ -377,8 +590,7 @@ abstract final class SearchParser {
         _noResult.any(low.contains) ||
         ((host.endsWith('leak.xxx') || host.endsWith('3movs.com')) &&
             low.contains('there is no data in this list')) ||
-        ((host.endsWith('hornyfap.tv') ||
-                host.endsWith('shareanynudes.com')) &&
+        ((host.endsWith('hornyfap.tv') || host.endsWith('shareanynudes.com')) &&
             low.contains('top videos today') &&
             !low.contains('videos for:'));
     if (body.trimLeft().startsWith('{')) {
@@ -423,19 +635,26 @@ abstract final class SearchParser {
         continue;
       }
       if (_junk(title, url)) continue;
-      final item = VideoItem(
+      final (channel, tags) = _cardSignals(a);
+      var item = VideoItem(
         title: title,
         url: url,
         thumb: thumb,
         seconds: seconds,
         referer: pageUrl,
-        score: _score(title, url, query),
+        channel: channel,
+        tags: tags,
       );
+      item = item.copyWith(score: smartScore(item, query));
       if (seen.add(item.key)) out.add(item);
       if (out.length >= 40) break;
     }
-    return _trustSiteResults(out, query,
-        noResultPage: noResult, pageUrl: pageUrl);
+    return _trustSiteResults(
+      out,
+      query,
+      noResultPage: noResult,
+      pageUrl: pageUrl,
+    );
   }
 
   /// allpornstream: cards live in the Next.js RSC payload as escaped
@@ -473,20 +692,23 @@ abstract final class SearchParser {
           (int.tryParse(m.group(6) ?? '') ?? 0);
       if (title.isEmpty || thumb.isEmpty || seconds < 30) continue;
       if (_junk(title, url)) continue;
-      final item = VideoItem(
+      var item = VideoItem(
         title: title,
         url: url,
         thumb: thumb,
         seconds: seconds,
         referer: pageUrl,
-        score: _score(title, url, query),
       );
+      item = item.copyWith(score: smartScore(item, query));
       if (seen.add(item.key)) out.add(item);
       if (out.length >= 40) break;
     }
-    return _trustSiteResults(out, query,
-        noResultPage: _noResult.any(body.toLowerCase().contains),
-        pageUrl: pageUrl);
+    return _trustSiteResults(
+      out,
+      query,
+      noResultPage: _noResult.any(body.toLowerCase().contains),
+      pageUrl: pageUrl,
+    );
   }
 
   static List<VideoItem> _parseJson(String body, String pageUrl, String query) {
@@ -511,16 +733,36 @@ abstract final class SearchParser {
           continue;
         }
         if (_junk(title, url)) continue;
-        out.add(
-          VideoItem(
-            title: title,
-            url: url,
-            thumb: thumb,
-            seconds: seconds,
-            referer: pageUrl,
-            score: _score(title, url, query),
-          ),
+        String field(List<String> keys) {
+          for (final k in keys) {
+            final val = v[k];
+            if (val is List && val.isNotEmpty) return val.join(' ');
+            if (val != null && val.toString().trim().isNotEmpty) {
+              return val.toString().trim();
+            }
+          }
+          return '';
+        }
+
+        var item = VideoItem(
+          title: title,
+          url: url,
+          thumb: thumb,
+          seconds: seconds,
+          referer: pageUrl,
+          channel: field([
+            'channel',
+            'uploader',
+            'performer',
+            'model',
+            'models',
+            'pornstars',
+            'actors',
+          ]),
+          tags: field(['tags', 'categories', 'keywords']),
         );
+        item = item.copyWith(score: smartScore(item, query));
+        out.add(item);
       }
       return _trustSiteResults(out, query, pageUrl: pageUrl);
     } catch (_) {
@@ -539,16 +781,21 @@ class _Entry {
 /// Order-stable result merger.
 ///
 /// Once an item is displayed its position NEVER changes: late sources
-/// append below existing items only. Sorting by score (exact-phrase
-/// promotion) happens only inside the first batch, before first paint,
-/// and inside each later batch before it is appended.
+/// append below existing items only. Smart-score tier ordering
+/// (confirmed, probable, tail) happens only inside the first batch,
+/// before first paint, and inside each later batch before it is
+/// appended — a late confirmed hit never jumps above what is shown,
+/// and page 1 stays exactly where the user left it.
 class StableResults {
-  StableResults([List<VideoItem> seed = const []]) {
+  StableResults([List<VideoItem> seed = const [], this.query = '']) {
     for (final v in dedupeBatch(seed)) {
       _add(v);
     }
     _painted = _items.isNotEmpty;
   }
+
+  /// Query for smart scoring; empty keeps legacy preset-score order.
+  final String query;
 
   static const maxItems = 240;
   final List<VideoItem> _items = [];
@@ -649,8 +896,31 @@ class StableResults {
   /// Returns true if anything new was appended.
   bool addBatch(List<VideoItem> batch) {
     if (batch.isEmpty) return false;
-    final sorted = dedupeBatch(batch)
-      ..sort((a, b) => b.score.compareTo(a.score));
+    // Consensus counts distinct hosts per title+duration across this
+    // batch AND what is already displayed, computed before dedupe
+    // drops the duplicate copies. Then dedupe, then tier order
+    // inside the batch only; appending never reorders shown items.
+    final List<VideoItem> sorted;
+    if (query.trim().isEmpty) {
+      sorted = dedupeBatch(batch)..sort((a, b) => b.score.compareTo(a.score));
+    } else {
+      final counts = SearchParser.consensusCounts([..._items, ...batch]);
+      final rescored = [
+        for (final v in batch)
+          v.copyWith(
+            score: SearchParser.smartScore(
+              v,
+              query,
+              sourcesCount: counts['${v.titleKey}|${v.seconds}'] ?? 1,
+            ),
+          ),
+      ];
+      sorted = SearchParser.rankBatch(
+        dedupeBatch(rescored),
+        query,
+        countsOverride: counts,
+      );
+    }
     var changed = false;
     for (final v in sorted) {
       if (_add(v)) changed = true;
@@ -675,9 +945,7 @@ abstract final class ApsMirrorFilter {
   static final Map<String, bool> _verdicts = {};
 
   static bool isAps(VideoItem v) =>
-      (Uri.tryParse(v.url)?.host.toLowerCase() ?? '').contains(
-        'allpornstream',
-      );
+      (Uri.tryParse(v.url)?.host.toLowerCase() ?? '').contains('allpornstream');
 
   /// Providers named in a post page body (testable).
   static Set<String> providersOf(String body) {
@@ -705,7 +973,7 @@ abstract final class ApsMirrorFilter {
       v.url,
       referer: v.url,
       timeout: const Duration(seconds: 8),
-      maxBytes: 320 * 1024,
+      maxBytes: 160 * 1024,
     );
     // Unverified = not shown: a card that might be doodstream-only
     // must never surface and fail on tap.
@@ -719,9 +987,18 @@ abstract final class ApsMirrorFilter {
   /// sockets) while other sources keep streaming.
   static Future<List<VideoItem>> filter(List<VideoItem> items) async {
     if (!items.any(isAps)) return items;
-    final verdicts = await Future.wait([
-      for (final v in items) isAps(v) ? _verify(v) : Future.value(true),
-    ]);
+    // Bounded 4-wide: unbounded verifies grabbed the shared page
+    // gate (10) and starved every other source's search.
+    final verdicts = List<bool>.filled(items.length, true);
+    var next = 0;
+    Future<void> worker() async {
+      while (next < items.length) {
+        final i = next++;
+        if (isAps(items[i])) verdicts[i] = await _verify(items[i]);
+      }
+    }
+
+    await Future.wait([for (var w = 0; w < 4; w++) worker()]);
     return [
       for (var i = 0; i < items.length; i++)
         if (verdicts[i]) items[i],
@@ -879,7 +1156,7 @@ class Search {
     // 2) Network: every source at once, gate-limited, progressive.
     // Displayed order is frozen from first paint: seed items keep their
     // places and late arrivals append below only (see StableResults).
-    final stable = StableResults(seed);
+    final stable = StableResults(seed, query);
     var queried = 0;
     final clock = Stopwatch()..start();
     var lastYield = -1000;
